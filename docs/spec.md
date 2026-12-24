@@ -1,0 +1,329 @@
+<!--
+SPDX-FileCopyrightText: 2026 Taun Chapman
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# heimdahl spec
+
+Draft, 2026-12-24. Nothing is built yet.
+
+heimdahl is firmware for an RP2040 driving stepper motors through TMC2209s. Each axis guards
+itself: a switch stops it in the microcontroller, with no round trip to the host. A host, such as
+Elixir on Linux, sends it moves over USB and does everything else. The first board is the
+BIGTREETECH SKR Pico V1.0, and the first user is a manipulator that presses buttons on test
+devices.
+
+## Why it exists
+
+Robots run from a host, such as [BeamBots](https://github.com/beam-bots/bb), want one smart device
+per axis: tell it where to go, hear back where it is. For steppers the choices are:
+
+| | Stops on a switch by itself | E-stop, host watchdog | Per axis | Cost for 3 axes |
+|---|---|---|---|---|
+| grblHAL | limits only. A touch outside a probing move isn't stopped | E-stop yes, watchdog no | no, one G-code machine | about $36 |
+| FluidNC | limits, and a touch, with gaps: not after a probing move until the next move, nor with the switch already pressed | E-stop yes, watchdog no | no, one G-code machine | about $32 |
+| Pololu Tic | yes | yes | yes | $149 to $169, rationed |
+| TMCM-1140 modules | yes | varies | yes | $500 to $650 |
+| Modbus integrated motors, closed-loop drives | unverified | varies | yes | about $40 to $350, often from one seller |
+| A motor library on a microcontroller | no, the project writes it | no | yes | about $36 |
+| [motioncore](https://github.com/bzy-logics/motioncore) | endstops and soft limits | yes | no, its host engine plans the motion and owns the state | about $36 |
+
+heimdahl is the motor library row with the missing parts written once: a Tic's safety on a $36
+board with four drivers, and the host decides everything that isn't timing or safety.
+
+motioncore is the closest. It's Rust on an RP2040 with PIO steps too, started in November 2026,
+GPL-3.0 and not yet run on hardware. Its host engine is a robot framework of its own, so under
+BeamBots it would duplicate what BeamBots does, the same problem Grbl has.
+
+## What it does
+
+The host works in steps. It converts meters, and it owns the configuration. heimdahl keeps nothing
+in flash, so a reset always comes back disabled and unconfigured.
+
+Every switch is wired normally closed, so a broken wire reads as tripped and stops motion. There's
+no setting for normally open.
+
+### Motion
+
+1. **Each axis moves on its own.** Absolute and relative moves with a trapezoid ramp: start speed,
+   acceleration and top speed. Axes can move at the same time, but nothing coordinates them.
+2. **Up to 50,000 steps a second per axis**, on all axes at once. A NEMA 17 at 24 V tops out near
+   900 rpm, which is 48,000 steps a second at 16 microsteps.
+3. **The position is the count of step pulses that actually went out**, read back after every
+   stop, not the count that was planned.
+4. **Homed, an axis stays inside its soft limits.** A move that would end outside them is refused.
+5. **Unhomed, an axis only creeps.** It accepts `home`, or a move no faster than its start speed
+   and no longer than its `unhomed_max`. That's enough to back off a switch, and too little to
+   reach the far end of the axis, which has no switch.
+6. **Stop** ramps down. **Halt** stops at once.
+7. **Homing** backs off first if the switch is already pressed. Then it seeks the axis's home
+   limit fast, backs off, seeks again no faster than the start speed, backs off and sets the
+   position to a configured offset. The home limit doesn't fault during the two seeks; every
+   other guard does. It fails if the switch isn't found within the axis's travel.
+8. **The first homing after a reset**, or after microsteps or direction change, seeks slowly all
+   the way. A swapped motor or a wrong direction then runs slowly into the far end, not fast.
+9. **A probe move** goes toward a target no faster than the start speed, and no further than the
+   axis's `probe_max` past where it started. It ends `tripped` where the probe input tripped, or
+   `reached` at the target. Neither is a fault. `probe_max` is what limits the force when the
+   probe can't trip, such as a jammed slide or a shorted lead.
+10. **A fault on any axis ramps every other moving axis to a stop.** The axes carry one tool, so
+    the rail mustn't drag a finger across a panel because the lift faulted.
+
+### Guards
+
+Every switch input has an axis and the direction of travel it guards.
+
+| Input | During | On a trip |
+|---|---|---|
+| **limit** | any motion in its direction, except its own homing seeks | halt the axis, unhome it, latch a fault |
+| **probe** | a probe move | halt, keep the position, end the move `tripped` |
+| **probe** | any other motion in its direction | halt the axis, unhome it, latch a fault |
+| **estop** | always | halt every axis, disable every driver, unhome all, latch |
+
+1. **A halt is in the interrupt that sees the switch.** It stops the axis's step generator
+   directly, without the async executor, so a busy or stuck task can't delay it. No step pulse
+   starts more than 20 µs after the GPIO changes, and no more than 1 step goes out after a trip.
+   A check in the control loop backs it up. A board's input filter adds its own delay on top,
+   about 1 ms on the SKR Pico's endstops.
+2. **Every move checks its guards' levels before it starts.** An edge interrupt never fires for a
+   switch that's already tripped, so a move toward one is refused with `tripped`.
+3. **No debounce on the way in.** The first edge stops the axis; a stop on a glitch is safe.
+   Clearing needs the input released and stable for 50 ms.
+4. **While a fault is latched, the axis only moves away** from the input that tripped, creeping as
+   it would unhomed. `clear` drops the fault once the input is released.
+5. **An unexpected probe trip is a guard.** A finger that touches during an ordinary move stops at
+   the probe switch's force, before it gets to the separate guard switch. The guard switch is then
+   a backstop, wired as a second limit. The gap between the probe tripping and the guard tripping
+   has to be more than the axis's stop distance from top speed, measured on the machine.
+6. **A halt at speed can lose steps**, so it unhomes the axis. A probe move can't, because it
+   never goes faster than the speed the motor starts and stops at without a ramp.
+7. **Which faults let go of the motors.** An estop or a driver fault disables the driver. A limit,
+   probe or `host_lost` fault keeps holding current, so a vertical axis doesn't drop. With the
+   power gone, only the axis's own mechanics hold it.
+
+### When the host or the board goes wrong
+
+1. **Host watchdog.** While anything moves or homes, a gap between commands longer than the
+   configured time, 1,000 ms by default, ramps every axis to a stop, holds, and latches a
+   `host_lost` fault. The host sends `ping` when it has nothing else to say. It can't be turned
+   off, but it's only armed during motion, so a person at a terminal doesn't trip it. The USB
+   port's DTR dropping, which is the host closing the port, counts as `host_lost` at once.
+2. **Safe start.** After any reset the drivers are disabled, nothing is homed and nothing moves
+   until the host configures and enables an axis. On the SKR Pico each enable pin has a pull-up,
+   so the drivers are off while the RP2040 is in reset or its bootloader too. (To check: the
+   RP2040's default pull-down works against that pull-up, so measure the enable pin in reset.)
+3. **MCU watchdog.** The RP2040's hardware watchdog, at 100 ms, is fed only once the step feed,
+   the input check and the protocol task have all checked in. A panic halts every step
+   generator and disables every driver before it resets. `hello` reports why the board last
+   reset, so the host knows.
+4. **The drivers' settings are checked.** A TMC2209 doesn't acknowledge a write, so heimdahl reads
+   its write counter after each one, and `enable` is refused until the settings read back. A lost
+   microstep setting would otherwise leave the axis on the wrong step scale.
+5. **Driver faults.** Each TMC2209's `GSTAT` and `DRV_STATUS` are read over UART every 100 ms.
+   Over temperature or a short disables that axis and latches a fault. Open load and the
+   temperature pre-warning only show in `status`, because open load reports falsely at
+   standstill and at high speed.
+6. **Motor power lost.** A driver that has reset, by `GSTAT`, or misses 3 replies in a row is
+   treated as lost power: every axis is unhomed and a fault latches. (To check: whether a TMC2209
+   answers on UART with no motor supply.) `disable` unhomes its axis too, since an unpowered axis
+   can be moved by hand or sag. The SKR Pico itself runs off the motor supply unless its USB
+   power jumper is fitted, and BTT says to take that out when 24 V is connected. So on it,
+   cutting the 24 V resets the board, the host sees the port go, and safe start covers the rest.
+7. **The step feed stalling.** Each step generator waits on its FIFO, so if the CPU stops feeding
+   it the axis stops; it never repeats its last rate. The steps queued at any time are capped at
+   5 ms of travel. A feed that runs dry during a move is a halt at speed, and unhomes the axis.
+
+### Not in it
+
+G-code, coordinated motion between axes, kinematics, S-curve ramps, encoders, stored
+configuration, normally open switches, and links other than USB. Each could come later without
+changing what's above, except normally open switches.
+
+## Protocol
+
+USB CDC serial. ASCII lines ending in `\n`, at most 128 bytes, so a person can drive it from a
+terminal, and Elixir reads it with `circuits_uart`'s line framing. USB already checks every
+packet, so there's no checksum. A UART or RS-485 link would add one.
+
+The host numbers each command, 1 to 65535, and the reply carries the number back. Replies come in
+order, and a command's reply always goes out before any event it causes. A line that's too long
+or can't be parsed gets `0 err bad_line`. Events start with `!` and can come at any time.
+
+Every `home`, `move` and `probe` that's accepted ends in exactly one `end` event, with its
+command's number, the result and the position: `done`, `reached`, `tripped`, `stopped`, `halted`
+or `fault`.
+
+```
+> 7 move 2 to=12800
+< 7 ok
+< ! end 7 axis=2 result=done pos=12800
+> 8 probe 2 to=16000 sps=800
+< 8 ok
+< ! end 8 axis=2 result=tripped pos=14215
+> 9 move 1 to=99999999
+< 9 err soft_limit
+```
+
+Positions are 32-bit signed steps, speeds steps a second, acceleration steps a second squared, and
+current milliamps RMS.
+
+| Command | Does |
+|---|---|
+| `hello` | protocol version, firmware version, board, axes, inputs and the last reset's cause |
+| `config <axis> <key>=<value> ...` | sets an axis: current, microsteps, direction, start and top speed, acceleration, soft limits, `unhomed_max`, `probe_max`, homing. Microsteps and direction only while it's disabled |
+| `input <name> role=<limit\|probe\|estop> axis=<n> dir=<+\|->` | gives one of the board's inputs a job, while every axis is disabled |
+| `watchdog ms=<n>` | the host watchdog's time, 50 to 10,000 |
+| `report hz=<n>` | a `! status` event this often while anything moves, up to 50 |
+| `enable <axis>`, `disable <axis>` | the driver's enable pin. `disable` unhomes |
+| `home <axis>` | homing, as above |
+| `move <axis> to=<steps>`, `move <axis> by=<steps>` | a move, with `sps=` and `accel=` to go slower than the configured ones |
+| `probe <axis> to=<steps> sps=<n>` | a probe move |
+| `stop <axis\|all>`, `halt <axis\|all>` | ramp down, or stop at once |
+| `clear <axis\|all>` | drops latched faults whose cause has gone |
+| `status [axis]` | state, position, homed, faults, warnings and every input |
+| `ping` | nothing, for the watchdog |
+| `bootloader` | with nothing moving, disables every driver and reboots into the USB bootloader to be flashed |
+
+Each axis is in one state, and that decides what it takes:
+
+| State | Takes, besides `hello`, `status`, `ping`, `report`, `stop` and `halt` |
+|---|---|
+| `disabled` | `config`, `input`, `watchdog`, `enable`, `clear`, `bootloader` |
+| `idle` | `config` but microsteps and direction, `disable`, `home`, `move`, `probe`, `clear`, `bootloader` |
+| `homing`, `moving`, `probing`, `stopping` | nothing else: `busy` |
+| `fault` | a creeping move away from the tripped input, `disable`, `clear` |
+
+Events are `end`, `fault` and `status`. Errors are short atoms: `busy`, `not_homed`,
+`soft_limit`, `probe_max`, `faulted`, `tripped`, `disabled`, `too_fast`, `bad_arg`, `bad_line`,
+`unknown`. Elixir can turn them straight into atoms from a fixed list.
+
+## How it's built
+
+Rust, on [Embassy](https://embassy.dev). Apache-2.0, with an SPDX header on every file.
+
+| Crate | What | Runs on |
+|---|---|---|
+| `heimdahl-core` | the axis state machine, ramp planner, guard rules, TMC2209 datagrams and protocol. No hardware, `no_std` | the RP2040 and the host |
+| `heimdahl` | the firmware: PIO step generation, the stop interrupt, the driver UART, USB, the watchdogs | the RP2040 |
+| `heimdahl-sim` | `heimdahl-core` behind a pseudo-terminal, with simulated switches | the host |
+| `heimdahl-hil` | firmware for a second Pico that trips the inputs and times the steps | an RP2040 |
+
+- **The core is where the decisions are.** Everything that decides what an axis does is in
+  `heimdahl-core`, so it's tested on the host at full speed. The firmware crate only moves bytes
+  and pins.
+- **Steps come from PIO**, one state machine per axis. Each FIFO word is a step count and an
+  interval. The ramp is computed on the CPU and fed by DMA. A stop disables the state machine and
+  reads how many steps it still had, so the position is what actually went out.
+- **The stop interrupt** is the GPIO bank interrupt at the highest priority, with its handler in
+  RAM so a flash cache miss can't slow it. It only halts the state machines its input guards,
+  and records why. Everything else happens in a task after. heimdahl takes that interrupt itself
+  rather than using embassy-rp's async GPIO, which binds the same one. (To check: how cleanly
+  embassy-rp lets go of it.) A step program that also checks one guard pin itself, with
+  `jmp pin`, stops with no CPU at all; phase 2 measures whether it's worth it.
+- **heimdahl writes its own step program, ramp planner and TMC2209 code.** Embassy's step/dir
+  program, `PioStepDir`, runs at one rate, loses the count when stopped, and is only on Embassy's
+  main branch. The best-known Rust ramp crates, `ramp-maker` and `stepper`, say in their READMEs
+  that they're barely maintained and may not work. The two TMC2209 crates are small, and it's
+  unclear whether either handles the single wire echoing every byte back. A TMC2209 datagram is
+  4 bytes to ask for a register and 8 to write one or answer, each ending in a CRC8, so that code
+  is small, pure and lives in the core.
+- **Released crates only:** `embassy-rp` 0.10 with `embassy-usb` 0.6. `embassy-usb` 0.7 needs
+  Embassy's unreleased main.
+- **Boards are a compile-time profile:** pins, driver addresses and named inputs. `skr_pico` is
+  the first, and `pico` is a bare Raspberry Pi Pico for testing.
+- **Flashing** is `picotool load` over USB, so no debug probe is needed. The SKR Pico has no
+  BOOTSEL button, only a boot jumper and reset, so heimdahl's `bootloader` command gets it there
+  without anyone touching the board. Its SWD header takes a debug probe when one's needed.
+
+## Testing
+
+Each layer is tested where it runs fastest, and the hardware tests run on a test host on every
+change, not once on a bench.
+
+1. **Host tests of `heimdahl-core`.** Unit tests for each rule, and property tests:
+   - a ramp never goes over its acceleration or top speed
+   - the position always equals the steps issued
+   - no step is issued after a trip
+   - an unhomed or faulted axis never goes faster than its start speed or further than
+     `unhomed_max`
+   - a fault on one axis always stops the others
+   - every command in every state either works or returns an error, and never panics
+
+   The protocol parser is fuzzed.
+2. **The host library and the BeamBots driver test against `heimdahl-sim`,** the real core with
+   simulated switches, not a fake written separately that drifts from it.
+3. **Hardware in the loop.** A bare Pico running heimdahl, wired to a second Pico running
+   `heimdahl-hil`. It reads the step and direction pins and drives the switch inputs, and a test
+   host runs a suite against both over USB. It measures:
+   - steps after a trip, and the time from the input changing to the last step
+   - step counts against the positions heimdahl reports
+   - ramp timing against the planned ramp
+   - the host watchdog's timeout and DTR dropping
+   - a stuck executor still stopping on a trip, and a stalled step feed stopping the axis (a
+     test-only build feature causes each)
+4. **On the SKR Pico with motors.** The step pins go into the drivers, so they can't be timed
+   directly. Each driver's microstep counter, `MSCNT`, read over UART, checks the step count
+   instead. At 16 microsteps it repeats every 64 steps, so it checks the count modulo 64, which
+   still catches a lost or extra step. The rest is mechanical: stop distance from top speed, and
+   the force a press overruns to, on a scale.
+5. **Commissioning a machine.** Press each switch by hand and check `status` shows the right
+   input on the right axis. Press a fixed block until the guard trips. Both before the first
+   powered move.
+6. **CI** on GitHub Actions: tests, clippy, rustfmt, and a firmware build for every board.
+
+## Where it starts
+
+The first board is the SKR Pico already in the manipulator's parts list.
+
+| Axis | Driver | UART address | Step, dir, enable | Its switch |
+|---|---|---|---|---|
+| 0 | X | 0 | gpio11, gpio10, gpio12 | X stop, gpio4 |
+| 1 | Y | 2 | gpio6, gpio5, gpio7 | Y stop, gpio3 |
+| 2 | Z | 1 | gpio19, gpio28, gpio2 | Z stop, gpio25 |
+| spare | E | 3 | gpio14, gpio13, gpio15 | none, its E0 stop is the probe |
+
+The drivers share one single-wire UART, gpio8 out and gpio9 in. Pins and addresses are from BTT's
+schematic, Klipper's config and grblHAL's board map, not checked on a board yet.
+
+The manipulator needs six switches: three homing limits, the finger's probe, its guard and the
+E-stop. From BTT's schematic:
+
+| Input | Pin | Conditioning | Gets |
+|---|---|---|---|
+| X, Y, Z stops | gpio4, gpio3, gpio25 | 10 kΩ pull-up, 0.1 µF, a buffer. About 1 ms when a switch opens | the three homing limits |
+| E0 stop | gpio16 | the same | the finger's probe |
+| probe | gpio22 | none, with its jumper on the bare pin | the guard |
+| TH0 | gpio27 | 4.7 kΩ pull-up, 2 × 2.37 kΩ in series, 0.1 µF, a clamp diode. About 1 ms | the E-stop |
+
+- **The probe gets a filtered input** because a press depends on it, and the guard is a backstop.
+- **The guard's pin needs a 4.7 kΩ pull-up to 3.3 V and 1 kΩ in series** at the board. The pin
+  has no protection, isn't 5 V tolerant, and the RP2040's own pull-up is too weak for a long
+  lead on a moving axis. Noise there would only stop the axis, but that unhomes it.
+- **The E-stop can be slow**, because the button's other contact already cuts the 24 V.
+- **The DIAG jumpers stay out.** Each ties a driver's DIAG onto that axis's endstop line.
+- **A stop connector's third pin is 5 V,** for powered switches. Bare contacts use the signal and
+  ground pins.
+- gpio29, the servo pin, is spare, with no protection at all.
+
+## Phases
+
+Each phase stops for review.
+
+1. **This spec.** It also rewrites the control parts of the manipulator's design doc to use it.
+2. **The core, the simulator and the HIL fixture**, on two bare Picos, with CI. Done when the HIL
+   suite passes on a test host and has measured the stop. Needs two Raspberry Pi Picos, RP2040 to
+   match the SKR Pico, and the Rust toolchain on that host. A debug probe helps but isn't needed.
+3. **The SKR Pico with motors**, the Elixir host library and the BeamBots driver. Done when the
+   manipulator presses one button, confirmed by the device's own firmware.
+4. **A board of heimdahl's own**, if phase 3 shows where the SKR Pico falls short.
+
+## Open questions
+
+1. **A guard that doesn't need the firmware.** Today the guard switch is a firmware input. Wiring
+   it into a relay that cuts motor power too would stop a press even if the firmware ignored it.
+   It's a relay and a little wiring. Worth it?
+2. **Where the Elixir code lives.** The host library could sit in this repo. The BeamBots driver
+   is better as its own package, `bb_heimdahl`, so it can be offered to BeamBots by itself.
+3. **The rest of the protocol's detail**, such as the full key list for `config` and the field
+   order in `status`, is written in phase 2 as the code settles. What's above is the shape.
