@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Taun Chapman
+#
+# SPDX-License-Identifier: Apache-2.0
+
+version = 1
+
+# Cargo rewrites this file, so it can't keep a header.
+[[annotations]]
+path = "Cargo.lock"
+SPDX-FileCopyrightText = "2026 Taun Chapman"
+SPDX-License-Identifier = "Apache-2.0"

@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Taun Chapman
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "heimdahl-hil-suite"
+description = "The hardware tests, run from the host against both Picos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+heimdahl-core.workspace = true
+serialport = { version = "4.10", default-features = false }
+
+[lints]
+workspace = true

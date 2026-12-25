@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # heimdahl spec
 
-Approved 2026-12-25. Nothing is built yet.
+Approved 2026-12-25. Phase 2 is being built.
 
 heimdahl is firmware for Raspberry Pi's [RP2040] microcontroller, driving stepper motors through
 Analog Devices' [TMC2209] stepper drivers. Each axis guards itself: a switch stops it in the
@@ -57,7 +57,9 @@ The host works in steps. It converts meters, and it owns the configuration. heim
 in flash, so a reset always comes back disabled and unconfigured.
 
 Every switch is wired normally closed, so a broken wire reads as tripped and stops motion. There's
-no setting for normally open.
+no setting for normally open. Which level that is depends on the wiring: an endstop's pull-up
+reads high when its switch opens, and the guard's divider reads low. So the board profile sets
+each input's tripped level.
 
 ### Motion
 
@@ -163,8 +165,9 @@ Every switch input has an axis and the direction of travel it guards.
    safe start covers the rest.
 7. **The step feed stalling.** Each step generator waits on its FIFO (first-in, first-out queue),
    so if the CPU (central processing unit) stops feeding it the axis stops; it never repeats its
-   last rate. The steps queued at any time are capped at 5 ms of travel. A feed that runs dry
-   during a move is a halt at speed, and unhomes the axis.
+   last rate. The steps queued at any time are capped at 5 ms of travel, or one step past
+   the one being made if that's longer, since a slow step can take more than 5 ms by itself. A
+   feed that runs dry during a move is a halt at speed, and unhomes the axis.
 
 ### Not in it
 
@@ -245,6 +248,7 @@ The code is split into crates, Rust's packages:
 | `heimdahl` | the firmware: PIO step generation, the stop interrupt, the driver UART, USB, the watchdogs | the RP2040 |
 | `heimdahl-sim` | `heimdahl-core` behind a pseudo-terminal, with simulated switches | the host |
 | `heimdahl-hil` | firmware for a second [Raspberry Pi Pico][pico] that trips the inputs and times the steps | an RP2040 |
+| `heimdahl-hil-suite` | the hardware tests, run against both Picos over USB | the host |
 
 - **The core is where the decisions are.** Everything that decides what an axis does is in
   `heimdahl-core`, so it's tested on the host at full speed. The firmware crate only moves bytes
@@ -252,14 +256,19 @@ The code is split into crates, Rust's packages:
 - **Steps come from PIO**, one state machine per axis. PIO is the RP2040's set of small
   programmable pin controllers, which run alongside the CPU (chapter 3 of the
   [RP2040 datasheet][rp2040-datasheet]). Each FIFO word is a step count and an interval. The ramp
-  is computed on the CPU and fed by DMA (direct memory access, which copies data without the
-  CPU). A stop disables the state machine and reads how many steps it still had, so the position
-  is what actually went out.
+  is computed on the CPU, and a timer interrupt tops up the FIFO every millisecond. The FIFO's 8
+  words hold all the 5 ms cap allows, so DMA (direct memory access, which copies data without
+  the CPU) would add nothing but a second place to count steps. A stop disables the state
+  machine and reads how many steps it still had, so the position is what actually went out.
 - **The stop interrupt** is the GPIO bank interrupt at the highest priority, with its handler in
   RAM (random-access memory) so a flash cache miss can't slow it. It only halts the state
   machines its input guards, and records why. Everything else happens in a task after. heimdahl
-  takes that interrupt itself rather than using [embassy-rp]'s async GPIO, which binds the same
-  one. (To check: how cleanly embassy-rp lets go of it.) A step program that also checks one
+  takes that interrupt itself rather than using [embassy-rp]'s async GPIO. embassy-rp always
+  defines a handler for it and a second one won't link, so heimdahl copies the vector table to
+  RAM and replaces that entry, which keeps the handler's address out of flash too. embassy-rp
+  leaves its USB and timer interrupts at the highest priority, so heimdahl lowers every other
+  interrupt. Its critical sections still hold off the stop, and the time measured includes them.
+  A step program that also checks one
   guard pin itself, with the PIO instruction `jmp pin`, stops with no CPU at all; phase 2
   measures whether it's worth it.
 - **heimdahl writes its own step program, ramp planner and TMC2209 code.** Embassy's step/dir
@@ -282,8 +291,10 @@ The code is split into crates, Rust's packages:
 
 ## Testing
 
-Each layer is tested where it runs fastest, and the hardware tests run on a test host on every
-change, not once on a bench.
+Each layer is tested where it runs fastest, and the hardware tests run on a test host before
+every push that touches the core or the firmware, not once on a bench. CI can't run them:
+GitHub's runners can't reach the boards, and a self-hosted runner on a public repo could run a
+stranger's code.
 
 1. **Host tests of `heimdahl-core`.** Unit tests for each rule, and property tests:
    - a ramp never goes over its acceleration or top speed
@@ -298,8 +309,10 @@ change, not once on a bench.
 2. **The host library and the BeamBots driver test against `heimdahl-sim`,** the real core with
    simulated switches, not a fake written separately that drifts from it.
 3. **HIL (hardware in the loop).** A bare Pico running heimdahl, wired to a second Pico running
-   `heimdahl-hil`. It reads the step and direction pins and drives the switch inputs, and a test
-   host runs a suite against both over USB. It measures:
+   `heimdahl-hil`. It reads the step, direction and enable pins and drives the switch inputs, and
+   a test host runs `heimdahl-hil-suite` against both over USB. A bare Pico has no TMC2209s, and
+   `enable` is refused until a driver's settings read back, so the fixture also answers on the
+   driver UART as four of them. It measures:
    - steps after a trip, and the time from the input changing to the last step
    - step counts against the positions heimdahl reports
    - ramp timing against the planned ramp

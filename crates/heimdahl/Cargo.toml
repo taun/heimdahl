@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Taun Chapman
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "heimdahl"
+description = "The firmware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "heimdahl"
+test = false
+bench = false
+
+[dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+critical-section = "1.2"
+embassy-executor = { version = "0.10", features = ["executor-thread", "platform-cortex-m"] }
+embassy-rp = { workspace = true, features = [
+    "boot2-w25q080",
+    "critical-section-impl",
+    "intrinsics",
+    "rp2040",
+    "time-driver",
+    "unstable-pac",
+] }
+embassy-time = "0.5"
+embassy-usb.workspace = true
+heapless = "0.9"
+heimdahl-core.workspace = true
+# static_cell needs a compare and swap, which the Cortex-M0+ lacks.
+portable-atomic = { version = "1", features = ["critical-section"] }
+static_cell = "2.1"
+
+[lints]
+workspace = true

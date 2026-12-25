@@ -31,23 +31,45 @@ still open. Read it before changing anything. Checked facts behind it are in
 
 ## Layout
 
-Nothing is built yet. The spec's "How it's built" section has the planned crates. The BeamBots
-driver, `bb_heimdahl`, is in its own repo, [taun/bb_heimdahl](https://github.com/taun/bb_heimdahl),
-and starts in phase 3.
+The crates are in `crates/`, and the spec's "How it's built" section says what each is for.
+`heimdahl-core` and `heimdahl-hil-suite` run on the host. `heimdahl` and `heimdahl-hil` are
+firmware and need `--target thumbv6m-none-eabi`. `heimdahl-sim` isn't started. The BeamBots
+driver, `bb_heimdahl`, is in its own repo,
+[taun/bb_heimdahl](https://github.com/taun/bb_heimdahl), and starts in phase 3.
 
 ## Working on it
 
-Phase 2 is next: `heimdahl-core`, `heimdahl-sim`, the firmware on a bare Pico, `heimdahl-hil` and
-CI. The spec's "Phases" section says when it's done. Plan it first and send the plan to Taun.
-The plan says where it stops for review.
+Phase 2 is in progress: `heimdahl-core`, `heimdahl-sim`, the firmware on a bare Pico,
+`heimdahl-hil` and CI. The spec's "Phases" section says when it's done. It has three parts, and
+each stops for review:
+
+- **A, in progress:** prove the stop on hardware. The firmware has only what that takes, and its
+  USB commands are temporary. It's done when [docs/hil.md](docs/hil.md)'s suite has measured it.
+- **B:** the rest of `heimdahl-core`, `heimdahl-sim`, and the protocol's detail in the spec.
+- **C:** the full firmware and hardware suite, with the control loop's own check of the switches
+  behind the stop interrupt.
+
+The checks CI runs:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo clippy --release -p heimdahl -p heimdahl-hil --target thumbv6m-none-eabi -- -D warnings
+cargo build --release -p heimdahl -p heimdahl-hil --target thumbv6m-none-eabi
+```
+
+CI can't reach the boards. Before a push that touches the core or the firmware, run the hardware
+suite too, as in [docs/hil.md](docs/hil.md).
 
 - **Rust:** stable, pinned in `rust-toolchain.toml`. Embassy pins stable 1.100. The target is
   `thumbv6m-none-eabi`.
-- **Flashing:** `picotool` 2.x over USB, as the cargo runner (`picotool load -u -v -x -t elf`).
+- **Flashing:** `picotool` 2.x over USB, as the cargo runner (`picotool load -u -v -x -t elf`),
+  so `cargo run` flashes. Put only one board in its bootloader at a time.
   `probe-rs` only with a debug probe. [docs/research/](docs/research/) has the versions checked.
 - **Hardware:** two Raspberry Pi Picos, RP2040, not Pico 2, to match the SKR Pico. One runs
-  heimdahl, the other `heimdahl-hil`, wired step and direction pins to fixture inputs, fixture
-  outputs to switch inputs, grounds together, both on the test host's USB.
+  heimdahl, the other `heimdahl-hil`, wired as in [docs/hil.md](docs/hil.md), both on the
+  test host's USB. Part C adds the direction, enable and driver UART wires.
 - **Line length:** 98 columns for Markdown, rustfmt's default for Rust.
 
 ## Before a push

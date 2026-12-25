@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 Taun Chapman
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The crates that run on the host. The firmware needs --target thumbv6m-none-eabi.
+default-members = ["crates/heimdahl-core", "crates/heimdahl-hil-suite"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+authors = ["Taun Chapman"]
+repository = "https://github.com/taun/heimdahl"
+publish = false
+
+[workspace.dependencies]
+heimdahl = { path = "crates/heimdahl" }
+heimdahl-core = { path = "crates/heimdahl-core" }
+# embassy-rp 0.10 uses pio 0.3 and embassy-usb-driver 0.2, so newer ones of these don't fit.
+embassy-rp = "0.10"
+embassy-usb = "0.6"
+pio = "0.3"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = 3
+panic = "abort"

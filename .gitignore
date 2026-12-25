@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Taun Chapman
+#
+# SPDX-License-Identifier: Apache-2.0
+
+/target/
+
+# CI builds with --locked, and a global ignore of *.lock would hide it.
+!Cargo.lock

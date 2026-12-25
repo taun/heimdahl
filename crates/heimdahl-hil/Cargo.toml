@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Taun Chapman
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "heimdahl-hil"
+description = "Firmware for the second Pico, which trips the switches and times the steps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "heimdahl-hil"
+test = false
+bench = false
+
+[dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+embassy-executor = { version = "0.10", features = ["executor-thread", "platform-cortex-m"] }
+embassy-rp = { workspace = true, features = [
+    "boot2-w25q080",
+    "critical-section-impl",
+    "rp2040",
+    "time-driver",
+    "unstable-pac",
+] }
+embassy-time = "0.5"
+heimdahl.workspace = true
+heimdahl-core.workspace = true
+# static_cell needs a compare and swap, which the Cortex-M0+ lacks.
+portable-atomic = { version = "1", features = ["critical-section"] }
+static_cell = "2.1"
+
+[lints]
+workspace = true
