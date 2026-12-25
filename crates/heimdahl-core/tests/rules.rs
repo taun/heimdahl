@@ -198,6 +198,109 @@ fn a_limit_halts_unhomes_and_stops_the_rest() {
 }
 
 #[test]
+fn with_a_fault_anywhere_every_axis_only_creeps() {
+    let mut bench = Bench::homed();
+    bench.ok("move 0 to=300");
+    bench.wait();
+    bench.ok("move 2 to=1000");
+    bench.run(50);
+    bench.sim.board.hold(PROBE, true);
+    // These were on their way before the host could hear of it.
+    for line in [
+        "move 0 to=5000",
+        "move 0 by=401",
+        "move 0 by=10 sps=1001",
+        "move 3 by=401",
+        "home 0",
+        "home 1",
+    ] {
+        bench.refused(line, "faulted");
+    }
+    bench.refused("move 0 by=-301", "soft_limit");
+    bench.sim.board.steps = Some(vec![]);
+    let number = bench.ok("move 0 by=400");
+    bench.wait();
+    bench.ended(number, 0, "done", 700);
+    let steps = bench.sim.board.steps.take().unwrap();
+    let gaps = steps.windows(2).map(|pair| pair[1].at - pair[0].at);
+    assert!(gaps.min().unwrap() + 2 >= u64::from(CLOCK_HZ / START));
+
+    // A disabled axis's fault counts too, and clearing it lets the rest go.
+    bench.ok("disable 2");
+    bench.refused("move 0 to=5000", "faulted");
+    bench.sim.board.hold(PROBE, false);
+    bench.run(60);
+    bench.ok("clear 2");
+    bench.ok("move 0 to=5000");
+}
+
+#[test]
+fn outside_its_limits_an_axis_can_creep_back_with_a_fault_elsewhere() {
+    for (limits, back) in [("min=2500", 1), ("max=1500", -1)] {
+        let mut bench = Bench::homed();
+        bench.ok("move 0 to=2000");
+        bench.wait();
+        bench.ok(&format!("config 0 {limits}"));
+        bench.refused(&format!("move 0 by={}", 100 * back), "soft_limit");
+        bench.ok("move 2 by=100");
+        bench.sim.board.hold(PROBE, true);
+        bench.run(30);
+        bench.refused(&format!("move 0 by={}", -back), "soft_limit");
+        bench.ok(&format!("move 0 by={}", 400 * back));
+        bench.wait();
+        bench.ok(&format!("move 0 by={}", 100 * back));
+        bench.wait();
+        assert_eq!(bench.position(0), 2_000 + 500 * back);
+        bench.refused(&format!("move 0 by={}", -back), "soft_limit");
+    }
+}
+
+#[test]
+fn a_fault_left_on_the_others_keeps_a_cleared_axis_slow() {
+    for cause in ["estop", "power_lost", "feed_dry"] {
+        let mut bench = Bench::homed();
+        match cause {
+            "estop" => {
+                bench.sim.board.hold(TH0, true);
+                bench.run(1);
+                bench.sim.board.hold(TH0, false);
+            }
+            "power_lost" => {
+                bench.sim.board.power(false);
+                bench.run(500);
+                bench.sim.board.power(true);
+            }
+            _ => {
+                bench.ok("move 1 to=10000");
+                bench.run(100);
+                bench.sim.board.run(20 * heimdahl_sim::CYCLES_PER_MS);
+            }
+        }
+        bench.run(500);
+        let latched = format!("faults={cause} ");
+        assert!(bench.events.iter().any(|event| event.contains(&latched)));
+        bench.ok("clear 0");
+        bench.ok("enable 0");
+        bench.refused("home 0", "faulted");
+        bench.refused("move 0 by=401", "faulted");
+        bench.ok("move 0 by=10");
+    }
+}
+
+#[test]
+fn a_fault_elsewhere_stops_a_probe_move_from_starting() {
+    let mut bench = Bench::homed();
+    bench.ok("move 0 to=1000");
+    bench.run(50);
+    bench.sim.board.chip(0).status = Chip::TOO_HOT;
+    bench.run(300);
+    bench.refused("probe 2 to=100 sps=500", "faulted");
+    // A driver that stays hot keeps the rest slow, but not still.
+    bench.refused("clear 0", "faulted");
+    bench.ok("move 2 by=100");
+}
+
+#[test]
 fn a_move_toward_an_open_switch_never_starts() {
     let mut bench = Bench::homed();
     bench.sim.board.hold(E0_STOP, true);
@@ -275,6 +378,8 @@ fn homing_fails_if_the_switch_is_not_there() {
     bench.sim.board.hold(X_STOP, true);
     bench.wait();
     bench.saw("! fault axis=0 faults=home_failed inputs=-");
+    bench.sim.board.hold(X_STOP, false);
+    bench.ok("clear 0");
     bench.refused("home 3", "not_configured");
 }
 

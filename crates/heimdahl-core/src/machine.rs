@@ -998,18 +998,19 @@ impl<const AXES: usize> Machine<AXES> {
         if accel == 0 || sps.is_some_and(|sps| sps < MIN_SPS) {
             return Err(Error::BadArg);
         }
-        let top = if !axis.faults.is_empty() || !axis.homed {
-            // It only creeps, and with a fault only away from what tripped.
-            let refused = if axis.faults.is_empty() {
-                Error::NotHomed
-            } else if self.is_away(index, direction) {
-                Error::Faulted
-            } else {
-                return Err(Error::Faulted);
-            };
+        if !axis.faults.is_empty() && !self.is_away(index, direction) {
+            return Err(Error::Faulted);
+        }
+        let faulted = self.any_faulted();
+        let top = if faulted || !axis.homed {
+            // It only creeps.
             let top = sps.unwrap_or(config.start);
             if top > config.start || steps > config.unhomed_max {
-                return Err(refused);
+                return Err(if faulted {
+                    Error::Faulted
+                } else {
+                    Error::NotHomed
+                });
             }
             top
         } else {
@@ -1017,16 +1018,27 @@ impl<const AXES: usize> Machine<AXES> {
             if top > config.top {
                 return Err(Error::TooFast);
             }
-            if !(config.min..=config.max).contains(&target) {
-                return Err(Error::SoftLimit);
-            }
             top
         };
+        // One that's outside its limits can creep back a part of the way.
+        let nearer = match direction {
+            Direction::Plus => axis.position < config.min && target < config.min,
+            Direction::Minus => axis.position > config.max && target > config.max,
+        };
+        let inside = (config.min..=config.max).contains(&target);
+        if axis.homed && !inside && !(faulted && nearer) {
+            return Err(Error::SoftLimit);
+        }
         if accel > config.accel {
             return Err(Error::TooFast);
         }
         let ramp = Ramp::new(config.start, top, accel, steps);
         self.begin(number, index, Job::Move, direction, ramp, hw)
+    }
+
+    /// Whether any axis has a fault. They carry one tool, so then none of them does more than creep.
+    fn any_faulted(&self) -> bool {
+        self.axes.iter().any(|axis| !axis.faults.is_empty())
     }
 
     /// Whether an axis's only faults are from switches, and `direction` is away from all of them.
@@ -1050,7 +1062,7 @@ impl<const AXES: usize> Machine<AXES> {
     ) -> Result<(), Error> {
         let axis = &self.axes[index];
         axis.is_free()?;
-        if !axis.faults.is_empty() {
+        if self.any_faulted() {
             return Err(Error::Faulted);
         }
         let config = axis.config;
@@ -1081,7 +1093,7 @@ impl<const AXES: usize> Machine<AXES> {
     fn home(&mut self, number: u16, index: usize, hw: &mut impl Hardware) -> Result<(), Error> {
         let axis = &self.axes[index];
         axis.is_free()?;
-        if !axis.faults.is_empty() {
+        if self.any_faulted() {
             return Err(Error::Faulted);
         }
         let config = axis.config;

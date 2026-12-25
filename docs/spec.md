@@ -92,8 +92,12 @@ each input's tripped level.
    axis's `probe_max` past where it started. It ends `tripped` where the probe input tripped, or
    `reached` at the target. Neither is a fault. `probe_max` is what limits the force when the
    probe can't trip, such as a jammed slide or a shorted lead.
-10. **A fault on any axis ramps every other moving axis to a stop.** The axes carry one tool, so
-    the rail mustn't drag a finger across a panel because the lift faulted.
+10. **A fault on any axis ramps every other moving axis to a stop**, and until it's cleared every
+    axis only creeps, as if it were unhomed. `home` and `probe` are refused, and a homed axis
+    still keeps to its soft limits, or creeps back toward them if it's outside. The axes carry one
+    tool, so the rail mustn't drag a finger across a panel because the lift faulted, even with a
+    move the host sent before it heard. A fault that can't be cleared, such as a dead driver,
+    keeps every axis slow.
 
 ### Guards
 
@@ -247,9 +251,10 @@ Each axis is in one state, and that decides what it takes:
 | `homing`, `moving`, `probing`, `stopping` | nothing else: `busy` |
 | `fault` | a creeping move away from the tripped input, `enable`, `disable`, `clear` |
 
-An axis is still `stopping` while it rests after a halt, until its `end` goes out. An axis that's
-disabled can have a fault latched too. It can be enabled with a `limit`, `probe` or `host_lost`
-fault, to back it off a switch, and not with any other.
+With a fault on another axis, an `idle` one takes no `home` or `probe`, and only a creeping
+`move`. An axis is still `stopping` while it rests after a halt, until its `end` goes out. An axis
+that's disabled can have a fault latched too. It can be enabled with a `limit`, `probe` or
+`host_lost` fault, to back it off a switch, and not with any other.
 
 ### Configuration
 
@@ -264,7 +269,7 @@ An axis has nothing set after a reset. A key that isn't set is 0, and `home_dir`
 | `top` | the fastest it goes | 4 to 50,000 |
 | `accel` | the most it accelerates, and what it always stops with | 1 to 1,000,000 |
 | `min`, `max` | the soft limits | `min` up to `max` |
-| `unhomed_max` | the longest move while it only creeps | |
+| `unhomed_max` | the longest move while it only creeps, unhomed or with a fault on any axis | |
 | `probe_max` | the longest probe move | |
 | `home_dir` | which way its home limit is | `+` or `-` |
 | `home_sps` | how fast homing seeks, but for the first time | 4 to 50,000, up to `top` |
@@ -327,7 +332,8 @@ Errors are short atoms, so Elixir can turn them straight into atoms from a fixed
 | `bad_line`, `unknown` | the line, or its command, can't be read |
 | `bad_arg` | an argument is missing, repeated, unknown or out of range |
 | `busy` | something has to stop, or be disabled, first |
-| `disabled`, `faulted`, `not_homed`, `not_configured` | the axis isn't ready for it |
+| `disabled`, `not_homed`, `not_configured` | the axis isn't ready for it |
+| `faulted` | this axis has a fault, or another does and this would be more than a creeping move |
 | `driver` | the driver's settings haven't read back |
 | `tripped` | an input it would move toward is open, or a fault's input isn't released |
 | `soft_limit`, `probe_max`, `too_fast` | the move goes past what's configured |
@@ -397,8 +403,8 @@ stranger's code.
    - a ramp never goes over its acceleration or top speed
    - the position always equals the steps issued
    - no step is issued after a trip
-   - an unhomed or faulted axis never goes faster than its start speed or further than
-     `unhomed_max`
+   - unhomed, or with a fault on any axis, an axis never goes faster than its start speed or
+     further than `unhomed_max`
    - a fault on one axis always stops the others
    - every command in every state either works or returns an error, and never panics
 

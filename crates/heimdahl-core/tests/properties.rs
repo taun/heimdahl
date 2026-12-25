@@ -207,7 +207,8 @@ impl Checker {
         let mut words = line.split(' ');
         let verb = words.next().unwrap();
         let axis: usize = words.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        let creeping = !self.homed[axis] || self.faulted[axis];
+        let faulted = self.faulted.contains(&true);
+        let creeping = !self.homed[axis] || faulted;
         let (number, reply) = self.bench.send(line);
         self.heard = self.bench.sim.board.ms();
         if verb == "clear" {
@@ -233,6 +234,10 @@ impl Checker {
         if line.ends_with("reverse=1") {
             self.reversed[axis] = true;
         }
+        assert!(
+            !faulted || !matches!(verb, "home" | "probe"),
+            "{line} with a fault"
+        );
         let (gap, most) = match verb {
             "move" if creeping => (period(START), UNHOMED_MAX),
             "move" => (period(TOP), 20_000),

@@ -66,7 +66,7 @@ pub struct Config {
     /// The soft limits.
     pub min: i32,
     pub max: i32,
-    /// The longest move unhomed.
+    /// The longest move unhomed, or with a fault on any axis.
     pub unhomed_max: u32,
     /// The longest probe move.
     pub probe_max: u32,
