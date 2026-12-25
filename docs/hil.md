@@ -6,23 +6,44 @@ SPDX-License-Identifier: Apache-2.0
 
 # The test bench
 
-Two Raspberry Pi Picos on one breadboard. The **board** runs heimdahl. The **fixture** runs
+Two Raspberry Pi Picos, wired together on a breadboard. The **board** runs heimdahl. The **fixture** runs
 `heimdahl-hil`, which plays the switches and times the steps. `heimdahl-hil-suite` drives both
 from a computer. No motors, drivers or 24 V.
 
 ## Parts
 
-Prices and stock as of 2026-12-25.
+Prices and stock as of 2026-12-25. [Micro Center][mc-store] is the first choice, since one trip
+should get everything needed. Its numbers are for the St. Davids, PA store. The others ship.
 
-| Part | How many | Where |
-|---|---|---|
-| Raspberry Pi Pico H: RP2040, headers soldered on. Not a Pico 2 or a Pico W | 2 | [SparkFun], $5.50 each, or [Mouser] |
-| Full-size breadboard | 1 | [SparkFun][breadboard], $7.36 |
-| Male to male jumper wires, 30 | 1 | [SparkFun][jumpers], $3.33 |
-| USB-C to Micro-B cable that carries data | 2 | [Adafruit][cable], $3.50 each |
-| 1 kΩ resistors, one for the `probe` wire and more in part C | 1 pack | [SparkFun][1k], $1.19 |
-| 10 kΩ resistors, for the driver UART in part C | 1 pack | [SparkFun][10k], $1.43 |
-| Raspberry Pi Debug Probe, optional | 1 | [Adafruit][probe], $12 |
+| Part | How many | Micro Center | Online |
+|---|---|---|---|
+| Raspberry Pi Pico H: RP2040, headers soldered on. Not a Pico 2 or a Pico W | 2 | [SKU 412213][mc-pico], $3.99 each, 6 in stock | [SparkFun], $5.50 each, or [Mouser] |
+| Full-size breadboard | 1 | [SKU 422782][mc-breadboard], $4.99, 1 in stock | [SparkFun][breadboard], $7.36 |
+| Male to male jumper wires, 30 or more | 1 | [SKU 078444][mc-jumpers], $2.99, 3 in stock | [SparkFun][jumpers], $3.33 |
+| USB-C to Micro-B cable that carries data | 2 | [SKU 498014][mc-cable], $8.99 each, 7 in stock | [Adafruit][cable], $3.50 each |
+| 1 kΩ resistors, one for the `probe` wire and more in part C | 1 pack | [SKU 078402][mc-resistors], a kit, $9.99, 13 in stock | [SparkFun][1k], $1.19 |
+| 10 kΩ resistors, for the driver UART in part C | 1 pack | the same kit | [SparkFun][10k], $1.43 |
+| Raspberry Pi Debug Probe, optional | 1 | not checked | [Adafruit][probe], $12 |
+
+- **The resistor kit's page doesn't list its values.** Check the box for 1 kΩ and 10 kΩ.
+- **If the breadboard is gone,** the [3-pack of 400-point boards][mc-breadboard-3], SKU 027987,
+  $7.99, does as well, with one Pico on each of two boards.
+
+Micro Center St. Davids is at 550 E Lancaster Ave Ste C, St. Davids, PA 19087. Its hours from
+2026-12-26, as its site showed them the day before:
+
+| Day | Hours |
+|---|---|
+| Saturday | 9 to 9 |
+| Sunday | 10 to 7 |
+| Monday to Wednesday | 9 to 9 |
+| Thursday | 9 to 6, probably holiday hours. Check first |
+| Friday | closed, probably for a holiday. Check first |
+
+Amazon is another source. These are searches, not listings: its prices, stock and sellers haven't
+been checked. [Pico H][az-pico], [breadboard][az-breadboard], [jumper wires][az-jumpers],
+[USB-C to Micro-B data cable][az-cable], [resistor kit][az-resistors] and
+[Debug Probe][az-probe].
 
 A computer with USB-A ports takes a [USB-A to Micro-B cable][cable-a] instead.
 
@@ -101,3 +122,16 @@ rates and thousands of trips are what bring it close.
 [1k]: https://www.sparkfun.com/resistor-1k-ohm-1-4-watt-pth-20-pack-thick-leads.html
 [10k]: https://www.sparkfun.com/resistor-10k-ohm-1-4-watt-pth-20-pack-thick-leads.html
 [probe]: https://www.adafruit.com/product/5699
+[mc-store]: https://www.microcenter.com/?storeid=061
+[mc-pico]: https://www.microcenter.com/product/650107/raspberry-pi-pico-h-raspberry-pi-pico-with-headers-pre-installed?storeid=061
+[mc-breadboard]: https://www.microcenter.com/product/486584/inland-830-tie-points-solderless-breadboard?storeid=061
+[mc-breadboard-3]: https://www.microcenter.com/product/613877/inland-400-tie-points-breadboard-3-pack?storeid=061
+[mc-jumpers]: https://www.microcenter.com/product/618774/inland-30cm-40-pin-m-m-jumper-wire?storeid=061
+[mc-cable]: <https://www.microcenter.com/product/659164/inland-usb-20-(type-c)-male-to-micro-usb-(type-b)-male-cable-328-ft-black?storeid=061>
+[mc-resistors]: https://www.microcenter.com/product/618896/inland-1-4-watt-1-resistors-610-pack?storeid=061
+[az-pico]: https://www.amazon.com/s?k=Raspberry+Pi+Pico+H+SC0917
+[az-breadboard]: https://www.amazon.com/s?k=830+point+solderless+breadboard
+[az-jumpers]: https://www.amazon.com/s?k=male+to+male+breadboard+jumper+wires+40
+[az-cable]: https://www.amazon.com/s?k=USB-C+to+Micro-B+data+sync+cable
+[az-resistors]: https://www.amazon.com/s?k=resistor+kit+1%2F4W+1%25+1k+10k
+[az-probe]: https://www.amazon.com/s?k=Raspberry+Pi+Debug+Probe
