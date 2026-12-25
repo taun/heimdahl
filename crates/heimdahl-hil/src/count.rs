@@ -2,16 +2,16 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Counts every step on each axis, whatever the firmware says it did.
+//! Counts every step on each axis by its direction, whatever the firmware says it did.
 
-use embassy_rp::Peri;
 use embassy_rp::gpio::Pull;
 use embassy_rp::peripherals::{PIN_0, PIN_1, PIN_2, PIN_3, PIO1};
 use embassy_rp::pio::program::pio_asm;
 use embassy_rp::pio::{Config, LoadedProgram, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine};
+use embassy_rp::{Peri, pac};
 use heimdahl::board::AXES;
 
-/// A state machine per axis, each counting down in X.
+/// A state machine per axis, each with its position in X.
 pub struct Counters {
     sms: (
         StateMachine<'static, PIO1, 0>,
@@ -30,7 +30,8 @@ type Steps = (
 );
 
 impl Counters {
-    pub fn new(pio: Pio<'static, PIO1>, steps: Steps) -> Self {
+    /// The direction pins are read while they're high for forward.
+    pub fn new(pio: Pio<'static, PIO1>, steps: Steps, directions: [u8; AXES]) -> Self {
         let Pio {
             mut common,
             mut sm0,
@@ -42,10 +43,18 @@ impl Counters {
         let program = common.load_program(
             &pio_asm!(
                 ".wrap_target",
+                "again:",
                 "    wait 0 pin 0",
                 "    wait 1 pin 0",
-                "    jmp x-- counted",
-                "counted:",
+                "    jmp pin forward",
+                "    jmp x-- backward",
+                "backward:",
+                "    jmp again",
+                "forward:", // Inverted, X counts up.
+                "    mov x, ~x",
+                "    jmp x-- up",
+                "up:",
+                "    mov x, ~x",
                 ".wrap"
             )
             .program,
@@ -60,10 +69,10 @@ impl Counters {
         for pin in &mut pins {
             pin.set_pull(Pull::Down);
         }
-        start(&mut sm0, &program, &pins[0]);
-        start(&mut sm1, &program, &pins[1]);
-        start(&mut sm2, &program, &pins[2]);
-        start(&mut sm3, &program, &pins[3]);
+        start(&mut sm0, &program, &pins[0], directions[0]);
+        start(&mut sm1, &program, &pins[1], directions[1]);
+        start(&mut sm2, &program, &pins[2], directions[2]);
+        start(&mut sm3, &program, &pins[3], directions[3]);
         core::mem::forget((common, pins));
         let mut counters = Self {
             sms: (sm0, sm1, sm2, sm3),
@@ -73,10 +82,10 @@ impl Counters {
         counters
     }
 
-    /// The steps on each axis since this started. Only right while they're stopped.
-    pub fn read(&mut self) -> [u32; AXES] {
+    /// Where each axis is, from where it was when this started. Only right while they're stopped.
+    pub fn read(&mut self) -> [i32; AXES] {
         let now = self.registers();
-        core::array::from_fn(|axis| self.start[axis].wrapping_sub(now[axis]))
+        core::array::from_fn(|axis| now[axis].wrapping_sub(self.start[axis]).cast_signed())
     }
 
     fn registers(&mut self) -> [u32; AXES] {
@@ -89,6 +98,7 @@ fn start<const SM: usize>(
     sm: &mut StateMachine<'static, PIO1, SM>,
     program: &LoadedProgram<'static, PIO1>,
     pin: &Pin<'static, PIO1>,
+    direction: u8,
 ) {
     let mut config = Config::default();
     config.use_program(program, &[]);
@@ -99,6 +109,10 @@ fn start<const SM: usize>(
         direction: ShiftDirection::Left,
     };
     sm.set_config(&config);
+    pac::PIO1
+        .sm(SM)
+        .execctrl()
+        .modify(|w| w.set_jmp_pin(direction));
     sm.set_enable(true);
 }
 

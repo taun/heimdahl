@@ -74,6 +74,8 @@ pub trait Hardware {
 #[derive(Clone, Copy, Debug)]
 pub struct Profile<const AXES: usize> {
     pub name: &'static str,
+    /// The firmware's version.
+    pub firmware: &'static str,
     /// Up to [`MAX_INPUTS`].
     pub inputs: &'static [&'static str],
     /// The drivers' UART addresses.

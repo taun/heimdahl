@@ -64,12 +64,6 @@ pub fn program() -> pio::Program<PROGRAM_SIZE> {
 pub struct StepWord(u32);
 
 impl StepWord {
-    /// The next word of a move at `sps` with `left` steps to go. `None` if there are none, or the
-    /// rate is out of range.
-    pub fn at_rate(sps: u32, left: u32) -> Option<Self> {
-        Self::new(sps, Self::steps_at(sps).min(left))
-    }
-
     /// `count` steps at `sps`. `None` if either is out of range.
     pub fn new(sps: u32, count: u32) -> Option<Self> {
         if !(1..=256).contains(&count) || !(MIN_SPS..=MAX_SPS).contains(&sps) {
@@ -185,6 +179,11 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use std::collections::VecDeque;
+
+    /// The longest word at `sps` with `left` steps to go.
+    fn at_rate(sps: u32, left: u32) -> Option<StepWord> {
+        StepWord::new(sps, StepWord::steps_at(sps).min(left))
+    }
 
     /// Enough of a PIO state machine to run [`program`], one instruction a cycle.
     struct Sm {
@@ -326,26 +325,26 @@ mod tests {
     #[test]
     fn steps_at_the_rate_asked_for() {
         for sps in [MIN_SPS, 199, 1_000, 48_000, MAX_SPS] {
-            let word = StepWord::at_rate(sps, 1).unwrap();
+            let word = at_rate(sps, 1).unwrap();
             let period = word.cycles();
             assert!(CLOCK_HZ / sps - period < 2, "{sps} sps is {period} cycles");
         }
-        let sm = check_every_cycle(&[StepWord::at_rate(MAX_SPS, 3).unwrap()], None);
+        let sm = check_every_cycle(&[at_rate(MAX_SPS, 3).unwrap()], None);
         assert_eq!(sm.rises[1] - sm.rises[0], CLOCK_HZ / MAX_SPS);
         assert_eq!(sm.falls[0] - sm.rises[0], CLOCK_HZ / MAX_SPS / 2 - 1);
     }
 
     #[test]
     fn refuses_a_rate_it_cannot_make() {
-        assert_eq!(StepWord::at_rate(MIN_SPS - 1, 1), None);
-        assert_eq!(StepWord::at_rate(MAX_SPS + 1, 1), None);
-        assert_eq!(StepWord::at_rate(MAX_SPS, 0), None);
+        assert_eq!(at_rate(MIN_SPS - 1, 1), None);
+        assert_eq!(at_rate(MAX_SPS + 1, 1), None);
+        assert_eq!(at_rate(MAX_SPS, 0), None);
     }
 
     #[test]
     fn queues_no_more_than_5_ms_or_one_step() {
         for sps in MIN_SPS..=MAX_SPS {
-            let word = StepWord::at_rate(sps, u32::MAX).unwrap();
+            let word = at_rate(sps, u32::MAX).unwrap();
             let mut queue = StepQueue::new();
             let mut fill = |level: &mut u32| {
                 while queue.has_room(*level as usize, word) {
@@ -371,7 +370,7 @@ mod tests {
 
     #[test]
     fn the_guard_pin_lets_no_step_start_after_it() {
-        let word = StepWord::at_rate(MAX_SPS, 5).unwrap();
+        let word = at_rate(MAX_SPS, 5).unwrap();
         for at in 0..word.cycles() {
             let sm = check_every_cycle(&[word], Some(at));
             assert!(sm.rises.iter().all(|rise| *rise <= at + 1), "guard at {at}");

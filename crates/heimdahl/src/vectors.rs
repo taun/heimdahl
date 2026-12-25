@@ -22,7 +22,7 @@ const LOWEST: u32 = 0xc0c0_c0c0;
 #[repr(C, align(256))]
 struct Table(UnsafeCell<[u32; ENTRIES]>);
 
-// SAFETY: only `install` writes it, before the interrupts it's for are on.
+// SAFETY: only `install` writes it, before anything can raise the interrupts it's for.
 unsafe impl Sync for Table {}
 
 static TABLE: Table = Table(UnsafeCell::new([0; ENTRIES]));
@@ -32,7 +32,8 @@ static TABLE: Table = Table(UnsafeCell::new([0; ENTRIES]));
 ///
 /// # Safety
 ///
-/// Call it once, after `embassy_rp::init`, with the interrupts in `handlers` disabled.
+/// Call it once, after `embassy_rp::init`, with nothing yet able to raise the
+/// interrupts in `handlers`.
 pub unsafe fn install(handlers: &[(Interrupt, unsafe extern "C" fn(), Priority)]) {
     // SAFETY: the caller calls this once, and the boot table is as long as this one.
     unsafe {

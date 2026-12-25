@@ -17,5 +17,8 @@ publish.workspace = true
 heimdahl-core.workspace = true
 serialport = { version = "4.10", default-features = false }
 
+[dev-dependencies]
+heimdahl-sim.workspace = true
+
 [lints]
 workspace = true

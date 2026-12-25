@@ -22,6 +22,7 @@ pub const AXES: usize = 4;
 /// The simulated board, with the SKR Pico's inputs and drivers.
 pub const PROFILE: Profile<AXES> = Profile {
     name: "sim",
+    firmware: env!("CARGO_PKG_VERSION"),
     inputs: &["x_stop", "y_stop", "z_stop", "e0_stop", "probe", "th0"],
     drivers: [0, 2, 1, 3],
     sense: 110,
@@ -111,6 +112,11 @@ impl Board {
         }
     }
 
+    /// The simulated time, in cycles.
+    pub fn now(&self) -> u64 {
+        self.now
+    }
+
     /// The simulated time, in milliseconds.
     pub fn ms(&self) -> u64 {
         self.now / CYCLES_PER_MS
@@ -128,6 +134,11 @@ impl Board {
 
     pub fn is_enabled(&self, axis: usize) -> bool {
         self.axes[axis].enabled
+    }
+
+    /// Whether an axis's direction pin is forward.
+    pub fn is_forward(&self, axis: usize) -> bool {
+        self.axes[axis].forward
     }
 
     /// An axis's driver, to break.

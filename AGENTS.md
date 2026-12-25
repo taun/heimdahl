@@ -43,13 +43,13 @@ Phase 2 is in progress: `heimdahl-core`, `heimdahl-sim`, the firmware on a bare 
 `heimdahl-hil` and CI. The spec's "Phases" section says when it's done. It has three parts, and
 each stops for review:
 
-- **A, waiting for the two boards:** prove the stop on hardware. The firmware has only what that
-  takes, and its USB commands are temporary. It's done when [docs/hil.md](docs/hil.md)'s suite has
-  measured it.
-- **B, ready for review:** the rest of `heimdahl-core`, `heimdahl-sim`, and the protocol's detail
-  in the spec. The firmware doesn't run it until part C.
-- **C:** the full firmware and hardware suite, with the control loop's own check of the switches
-  behind the stop interrupt.
+- **A, waiting for the two boards:** prove the stop on hardware. It's done when
+  [docs/hil.md](docs/hil.md)'s suite has measured it, on part C's firmware.
+- **B, approved:** the rest of `heimdahl-core`, `heimdahl-sim`, and the protocol's detail in the
+  spec.
+- **C, ready for review, and waiting for the boards too:** the full firmware and hardware suite,
+  with the control loop's own check of the switches behind the stop interrupt. None of it has run
+  on a board yet.
 
 The checks CI runs:
 
@@ -61,6 +61,9 @@ cargo clippy --release -p heimdahl -p heimdahl-hil --target thumbv6m-none-eabi -
 cargo build --release -p heimdahl -p heimdahl-hil --target thumbv6m-none-eabi
 ```
 
+It runs the last two again with `--features heimdahl/hil,heimdahl-hil/pico`, for the bench's
+builds.
+
 CI can't reach the boards. Before a push that touches the core or the firmware, run the hardware
 suite too, as in [docs/hil.md](docs/hil.md).
 
@@ -71,8 +74,7 @@ suite too, as in [docs/hil.md](docs/hil.md).
   `probe-rs` only with a debug probe. [docs/research/](docs/research/) has the versions checked.
 - **Hardware:** two RP2040 boards, to match the SKR Pico. A Raspberry Pi Pico, not a Pico 2, runs
   heimdahl, and an Adafruit Feather RP2040 runs `heimdahl-hil`, wired as in
-  [docs/hil.md](docs/hil.md), both on the test host's USB. Part C adds the direction, enable and
-  driver UART wires.
+  [docs/hil.md](docs/hil.md), both on the test host's USB.
 - **Line length:** 98 columns for Markdown, rustfmt's default for Rust.
 
 ## Before a push

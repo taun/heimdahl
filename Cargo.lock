@@ -832,9 +832,11 @@ dependencies = [
  "cortex-m-rt",
  "critical-section",
  "embassy-executor",
+ "embassy-futures",
  "embassy-rp",
  "embassy-time",
  "embassy-usb",
+ "embedded-io-async 0.7.0",
  "heapless",
  "heimdahl-core",
  "portable-atomic",
@@ -858,8 +860,11 @@ dependencies = [
  "cortex-m",
  "cortex-m-rt",
  "embassy-executor",
+ "embassy-futures",
  "embassy-rp",
  "embassy-time",
+ "embedded-io-async 0.7.0",
+ "heapless",
  "heimdahl",
  "heimdahl-core",
  "portable-atomic",
@@ -871,6 +876,7 @@ name = "heimdahl-hil-suite"
 version = "0.1.0"
 dependencies = [
  "heimdahl-core",
+ "heimdahl-sim",
  "serialport",
 ]
 

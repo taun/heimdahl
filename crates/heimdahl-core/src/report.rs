@@ -36,9 +36,9 @@ pub(crate) fn reply(number: u16, result: Result<(), Error>) -> Reply {
 
 pub(crate) fn hello<const AXES: usize>(number: u16, machine: &Machine<AXES>) -> Reply {
     let profile = machine.profile();
-    let version = env!("CARGO_PKG_VERSION");
     line!(
-        "{number} ok protocol={PROTOCOL} firmware={version} board={} axes={AXES} inputs={} reset={}",
+        "{number} ok protocol={PROTOCOL} firmware={} board={} axes={AXES} inputs={} reset={}",
+        profile.firmware,
         profile.name,
         Joined(',', || profile.inputs.iter().copied()),
         match machine.reset_cause() {

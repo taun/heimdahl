@@ -151,7 +151,9 @@ Every switch input has an axis and the direction of travel it guards.
    `host_lost` fault on all of them. A ramp loses no steps, so they stay homed. The host sends
    `ping` when it has nothing else to say. It can't be turned off, but it's only armed during
    motion, so a person at a terminal doesn't trip it. The USB port's DTR (Data Terminal Ready)
-   signal dropping, which is the host closing the port, counts as `host_lost` at once.
+   signal dropping, which is the host closing the port, counts as `host_lost` at once. Commands it
+   sent that haven't run by then never do. Unplugging a board that has other power doesn't drop
+   DTR, so the watchdog catches that.
 2. **Safe start.** After any reset the drivers are disabled, nothing is homed and nothing moves
    until the host configures and enables an axis. On the SKR Pico each enable pin has a pull-up,
    so the drivers are off while the RP2040 is in reset or its bootloader too. (To check: the
@@ -288,6 +290,9 @@ StealthChop, tunes itself while the motor moves, and has less torque until it ha
 
 ### What comes back
 
+A host that opens the port first reads until nothing more comes, since the end of what the last
+one didn't read can still be there. A line that was cut short ends in `?`.
+
 `hello` and `status` answer on one line, with the fields always in this order. A list has commas
 between its items, and a set has `+` between its names, or is `-` if it's empty.
 
@@ -300,8 +305,10 @@ between its items, and a set has `+` between its names, or is `-` if it's empty.
 
 `status` lists one item for each axis, or just the one asked for, and `open` is the set of the
 board's inputs that are open now. Warnings are `hot` and `open_load`. `reset` is `power_on`,
-`reset_pin`, `watchdog` or `panic`. While an axis moves its position runs ahead by no more than
-the word being stepped, which is half a millisecond or one step.
+`reset_pin`, `watchdog` or `panic`. Just after flashing it's the last `power_on` or `reset_pin`.
+`firmware` ends in `+hil` in a build with the bench's commands, which a machine must not run.
+While an axis moves its position runs ahead by no more than the word being stepped, which is half
+a millisecond or one step.
 
 | Event | When |
 |---|---|
@@ -364,16 +371,16 @@ The code is split into crates, Rust's packages:
   the CPU) would add nothing but a second place to count steps. A stop disables the state
   machine and reads how many steps it still had, so the position is what actually went out.
 - **The stop interrupt** is the GPIO bank interrupt at the highest priority, with its handler in
-  RAM (random-access memory) so a flash cache miss can't slow it. It only halts the state
-  machines its input guards, and records why. Everything else happens in a task after. heimdahl
-  takes that interrupt itself rather than using [embassy-rp]'s async GPIO. embassy-rp always
-  defines a handler for it and a second one won't link, so heimdahl copies the vector table to
-  RAM and replaces that entry, which keeps the handler's address out of flash too. embassy-rp
-  leaves its USB and timer interrupts at the highest priority, so heimdahl lowers every other
-  interrupt. Its critical sections still hold off the stop, and the time measured includes them.
-  A step program that also checks one
-  guard pin itself, with the PIO instruction `jmp pin`, stops with no CPU at all; phase 2
-  measures whether it's worth it.
+  RAM (random-access memory) so a flash cache miss can't slow it. It only halts the state machines
+  its input guards, and records why. Everything else happens after, in the control loop's timer
+  interrupt. heimdahl takes that interrupt itself rather than using [embassy-rp]'s async GPIO.
+  embassy-rp always defines a handler for it and a second one won't link, so heimdahl copies the
+  vector table to RAM and replaces that entry, which keeps the handler's address out of flash too.
+  embassy-rp leaves its USB and timer interrupts at the highest priority, so heimdahl lowers every
+  other interrupt. Its critical sections still hold off the stop, and the time measured includes
+  them. If they take it over 20 µs, heimdahl needs its own critical section, one that masks every
+  interrupt but this one. A step program that also checks one guard pin itself, with the PIO
+  instruction `jmp pin`, stops with no CPU at all; phase 2 measures whether it's worth it.
 - **heimdahl writes its own step program, ramp planner and TMC2209 code.** Embassy's step/dir
   (step and direction) program, [`PioStepDir`][piostepdir], runs at one rate, loses the count when
   stopped, and is only on Embassy's main branch. The best-known Rust ramp crates,
@@ -416,13 +423,17 @@ stranger's code.
    running `heimdahl-hil`. It reads the step, direction and enable pins and drives the switch
    inputs, and a test host runs `heimdahl-hil-suite` against both over USB. A bare Pico has no
    TMC2209s, and `enable` is refused until a driver's settings read back, so the fixture also
-   answers on the driver UART as four of them. It measures:
+   answers on the driver UART as four of them. The suite's own logic is tested against a simulated
+   bench. It measures:
    - steps after a trip, and the time from the input changing to the last step
-   - step counts against the positions heimdahl reports
+   - step counts against the positions heimdahl reports, through homing, moves and every fault
+     below
    - ramp timing against the planned ramp
    - the host watchdog's timeout and DTR dropping
-   - a stuck executor still stopping on a trip, and a stalled step feed stopping the axis (a
-     test-only build feature causes each)
+   - a driver losing its power, and one overheating
+   - a stuck executor still stopping on a trip, a stalled step feed stopping the axis, and a stuck
+     executor or a panic resetting the board with its drivers off (a test-only build feature,
+     `hil`, causes each)
 4. **On the SKR Pico with motors.** The step pins go into the drivers, so they can't be timed
    directly. Each driver's microstep counter, `MSCNT`, read over UART, checks the step count
    instead. At 16 microsteps it repeats every 64 steps, so it checks the count modulo 64, which

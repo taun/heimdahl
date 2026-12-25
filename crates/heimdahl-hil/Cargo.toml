@@ -13,6 +13,10 @@ authors.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# For a Raspberry Pi Pico as the fixture. The default is an Adafruit Feather RP2040.
+pico = []
+
 [[bin]]
 name = "heimdahl-hil"
 test = false
@@ -22,6 +26,7 @@ bench = false
 cortex-m = "0.7"
 cortex-m-rt = "0.7"
 embassy-executor = { version = "0.10", features = ["executor-thread", "platform-cortex-m"] }
+embassy-futures = "0.1"
 embassy-rp = { workspace = true, features = [
     "boot2-w25q080",
     "critical-section-impl",
@@ -30,6 +35,9 @@ embassy-rp = { workspace = true, features = [
     "unstable-pac",
 ] }
 embassy-time = "0.5"
+# The version embassy-rp has its traits from.
+embedded-io-async = "0.7"
+heapless.workspace = true
 heimdahl.workspace = true
 heimdahl-core.workspace = true
 # static_cell needs a compare and swap, which the Cortex-M0+ lacks.

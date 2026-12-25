@@ -8,8 +8,13 @@
 #![no_std]
 
 mod atomic;
+#[cfg(feature = "hil")]
+pub mod bench;
 pub mod board;
-pub mod guard;
-pub mod stepper;
+pub mod control;
+mod guard;
+pub mod reset;
+mod stepper;
 pub mod usb;
 mod vectors;
+pub mod wire;

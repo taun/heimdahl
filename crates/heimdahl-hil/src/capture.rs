@@ -10,7 +10,7 @@ use embassy_rp::gpio::{Level, Output};
 use embassy_rp::pac;
 use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio::program::pio_asm;
-use embassy_rp::pio::{Config, FifoJoin, Pio, ShiftConfig, ShiftDirection, StateMachine};
+use embassy_rp::pio::{Common, Config, FifoJoin, ShiftConfig, ShiftDirection, StateMachine};
 use embassy_time::{Duration, block_for};
 use heimdahl::board::AXES;
 use static_cell::StaticCell;
@@ -58,14 +58,13 @@ pub struct Late {
 
 impl Capture {
     /// Samples pins 0 to 15. It only reads them, so they can belong to anything.
-    pub fn new(pio: Pio<'static, PIO0>, channel: Channel<'static>) -> Self {
+    pub fn new(
+        common: &mut Common<'static, PIO0>,
+        mut sm: StateMachine<'static, PIO0, 0>,
+        channel: Channel<'static>,
+    ) -> Self {
         static SAMPLES: StaticCell<[u32; WORDS]> = StaticCell::new();
 
-        let Pio {
-            mut common,
-            mut sm0,
-            ..
-        } = pio;
         let program = common.load_program(&pio_asm!("in pins, 16").program);
         let mut config = Config::default();
         config.use_program(&program, &[]);
@@ -76,11 +75,10 @@ impl Capture {
             direction: ShiftDirection::Right,
         };
         config.clock_divider = DIVIDER.into();
-        sm0.set_config(&config);
-        sm0.set_enable(true);
-        core::mem::forget(common);
+        sm.set_config(&config);
+        sm.set_enable(true);
         Self {
-            sm: sm0,
+            sm,
             channel,
             samples: SAMPLES.init([0; WORDS]),
         }

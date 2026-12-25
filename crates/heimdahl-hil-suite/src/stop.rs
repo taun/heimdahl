@@ -4,32 +4,21 @@
 
 //! Measures the stop: how many steps start after a switch opens, and when the last one does.
 
-use std::time::Duration;
-
 use crate::Result;
-use crate::port::Port;
+use crate::rig::{AXES, INPUTS, Rig, Speeds};
 
 /// The most steps an axis may start after a trip.
 const LIMIT_STEPS: u32 = 1;
 
 /// Each axis's rate. The first is the fastest there is. The rest are just under it, so the four
 /// are at different points in a step when the switch opens.
-const RATES: [u32; 4] = [50_000, 49_500, 49_000, 48_500];
+const RATES: [u32; AXES] = [50_000, 49_500, 49_000, 48_500];
 
 /// A move's steps: 2 s of them, so the trip always comes first.
-const STEPS: u32 = 100_000;
+const STEPS: i32 = 100_000;
 
-/// The switches on the `pico` board, and whether the step program can watch each itself.
-const SWITCHES: [(&str, bool); 6] = [
-    ("x_stop", true),
-    ("y_stop", true),
-    ("z_stop", true),
-    ("e0_stop", true),
-    ("probe", false),
-    ("th0", true),
-];
-
-const ALL_AXES: u8 = 0b1111;
+/// The input the step program can't watch, since it trips low.
+const LOW: &str = "probe";
 
 /// How many times to try for a trip that lands while the board is busy.
 const TRIES: u32 = 20;
@@ -86,14 +75,16 @@ struct Late {
 }
 
 /// Runs every load and way of stopping, prints them, and says whether all were in the limits.
-pub fn measure(board: &mut Port, fixture: &mut Port, trials: u32) -> Result<bool> {
-    fixture.ask("close")?;
-    wait_until_stopped(board)?;
-    board.ask("clear")?;
-    for switch in 0..SWITCHES.len() {
-        board.ask(&format!("arm switch={switch} axes=0"))?;
+pub fn measure(rig: &mut Rig, trials: u32) -> Result<bool> {
+    rig.fresh()?;
+    for (axis, sps) in RATES.into_iter().enumerate() {
+        let speeds = Speeds {
+            start: sps,
+            top: sps,
+            accel: 1_000_000,
+        };
+        rig.configure(axis, speeds)?;
     }
-    count_whole_moves(board, fixture)?;
 
     println!("At least {trials} trips a row, 4 axes each.\n");
     println!(
@@ -110,7 +101,7 @@ pub fn measure(board: &mut Port, fixture: &mut Port, trials: u32) -> Result<bool
             (Load::Usb, "USB flood"),
             (Load::Stuck, "stuck task"),
         ] {
-            let (count, late) = trips(board, fixture, stop, load, trials)?;
+            let (count, late) = trips(rig, stop, load, trials)?;
             let passes = late.ns <= stop.limit_ns() && late.steps <= LIMIT_STEPS;
             passed &= passes;
             println!(
@@ -123,63 +114,29 @@ pub fn measure(board: &mut Port, fixture: &mut Port, trials: u32) -> Result<bool
             );
         }
     }
+    rig.fresh()?;
     Ok(passed)
 }
 
-/// Waits out a move that a run cut short left going.
-fn wait_until_stopped(board: &mut Port) -> Result<()> {
-    for _ in 0..30 {
-        if board.ask("report")?.get::<u8>("moving")? == 0 {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    Err("an axis has been moving for 3 s".into())
-}
-
-/// Checks the fixture's count against moves that finish, before trusting it with ones that don't.
-fn count_whole_moves(board: &mut Port, fixture: &mut Port) -> Result<()> {
-    for steps in [1, 257, 5_000] {
-        let before = fixture.ask("count")?.axes::<u32>("c")?;
-        board.ask(&format!("run axes={ALL_AXES} sps=50000 steps={steps}"))?;
-        std::thread::sleep(Duration::from_millis(10 + u64::from(steps) / 50));
-        let after = fixture.ask("count")?.axes::<u32>("c")?;
-        let made: Vec<u32> = after
-            .iter()
-            .zip(before)
-            .map(|(a, b)| a.wrapping_sub(b))
-            .collect();
-        if made.iter().any(|made| *made != steps) {
-            return Err(format!("a move of {steps} made {made:?}: check the step wires").into());
-        }
-    }
-    Ok(())
-}
-
 /// Trips every switch that can be stopped this way, and returns how many trips that was.
-fn trips(
-    board: &mut Port,
-    fixture: &mut Port,
-    stop: Stop,
-    load: Load,
-    trials: u32,
-) -> Result<(u32, Late)> {
+fn trips(rig: &mut Rig, stop: Stop, load: Load, trials: u32) -> Result<(u32, Late)> {
     let mut late = Late::default();
     let watch = u8::from(stop == Stop::Program);
-    let switches: Vec<usize> = (0..SWITCHES.len())
-        .filter(|i| stop == Stop::Interrupt || SWITCHES[*i].1)
+    let switches: Vec<usize> = (0..INPUTS.len())
+        .filter(|index| stop == Stop::Interrupt || INPUTS[*index] != LOW)
         .collect();
     let each = trials.div_ceil(switches.len() as u32);
+    rig.board.ask(&format!("watch on={watch}"))?;
     for &switch in &switches {
-        board.ask(&format!(
-            "arm switch={switch} axes={ALL_AXES} watch={watch}"
-        ))?;
+        let name = INPUTS[switch];
+        // An estop is the one job that stops every axis.
+        rig.board.ask(&format!("input {name} role=estop"))?;
         for trial in 0..each {
             // Spreads the trips over two of a step's 20 µs.
             let delay_us = trial * 7 % 41;
             let mut tries = 0;
-            while !one_trip(board, fixture, load, switch, delay_us, &mut late)
-                .map_err(|error| format!("{}, trip {trial}: {error}", SWITCHES[switch].0))?
+            while !one_trip(rig, load, switch, delay_us, &mut late)
+                .map_err(|error| format!("{name}, trip {trial}: {error}"))?
             {
                 tries += 1;
                 if tries == TRIES {
@@ -187,7 +144,7 @@ fn trips(
                 }
             }
         }
-        board.ask(&format!("arm switch={switch} axes=0"))?;
+        rig.board.ask(&format!("input {name} role=none"))?;
     }
     Ok((each * switches.len() as u32, late))
 }
@@ -195,59 +152,52 @@ fn trips(
 /// Starts every axis, opens the switch, and checks the steps made against the ones reported.
 /// `false` if the load was over before the switch opened, so the trip doesn't count.
 fn one_trip(
-    board: &mut Port,
-    fixture: &mut Port,
+    rig: &mut Rig,
     load: Load,
     switch: usize,
     delay_us: u32,
     late: &mut Late,
 ) -> Result<bool> {
-    let from = board.ask("report")?.axes::<i32>("p")?;
-    let counted = fixture.ask("count")?.axes::<u32>("c")?;
-    for (axis, sps) in RATES.iter().enumerate() {
-        board.ask(&format!("run axes={} sps={sps} steps={STEPS}", 1 << axis))?;
+    rig.enable()?;
+    let from = rig.counts()?;
+    let mut moves = vec![];
+    for axis in 0..AXES {
+        moves.push(rig.board.begin(&format!("move {axis} by={STEPS}"))?);
     }
 
-    let mut commands = load.commands().into_iter();
-    board.send(
-        &load
-            .commands()
-            .iter()
-            .map(|line| format!("{line}\n"))
-            .collect::<String>(),
-    )?;
-    if let Some(first) = commands.next() {
-        board.reply(first)?;
+    let mut numbers = vec![];
+    for command in load.commands() {
+        numbers.push(rig.board.send(command)?);
     }
-    let trip = fixture.ask(&format!("trip switch={switch} delay_us={delay_us}"))?;
-    let busy = commands.len() == 0 || board.waiting()? < commands.len() * "ok\n".len();
-    for command in commands {
-        board.reply(command)?;
+    if let Some(first) = numbers.first() {
+        rig.board
+            .reply(*first)?
+            .map_err(|why| format!("the load got {why}"))?;
     }
+    let trip = rig
+        .fixture
+        .ask(&format!("trip switch={switch} delay_us={delay_us}"))?;
+    let busy = match numbers.last() {
+        Some(last) => {
+            let over = rig.board.has_replied(*last)?;
+            if !over {
+                rig.board
+                    .reply(*last)?
+                    .map_err(|why| format!("the load got {why}"))?;
+            }
+            !over
+        }
+        None => true,
+    };
 
-    // The feed settles the axes within a millisecond.
-    std::thread::sleep(Duration::from_millis(2));
-    let report = board.ask("report")?;
-    for (key, expected) in [
-        ("moving", 0),
-        ("dry", 0),
-        ("tripped", 1 << switch),
-        ("halted", ALL_AXES),
-    ] {
-        let value: u8 = report.get(key)?;
-        if value != expected {
-            return Err(format!("{key} is {value} after the trip, not {expected}").into());
-        }
+    for number in moves {
+        rig.board.ended(number, "fault")?;
     }
-    let to = report.axes::<i32>("p")?;
-    let now = fixture.ask("count")?.axes::<u32>("c")?;
-    for axis in 0..4 {
-        let reported = to[axis].wrapping_sub(from[axis]) as u32;
-        let made = now[axis].wrapping_sub(counted[axis]);
-        if reported != made {
-            return Err(format!("axis {axis} reports {reported} steps and made {made}").into());
-        }
-        if made == 0 || made >= STEPS {
+    rig.enabled(0)?;
+    rig.agree()?;
+    for (axis, (to, from)) in rig.counts()?.into_iter().zip(from).enumerate() {
+        let made = to.wrapping_sub(from);
+        if !(1..STEPS).contains(&made) {
             return Err(format!("axis {axis} wasn't moving when the switch opened").into());
         }
     }
@@ -258,7 +208,8 @@ fn one_trip(
         late.ns = trip.axes::<u32>("t")?.into_iter().fold(late.ns, u32::max);
     }
 
-    fixture.ask("close")?;
-    board.ask("clear")?;
+    rig.fixture.ask("close")?;
+    rig.board.forget_events();
+    rig.clear()?;
     Ok(busy)
 }
