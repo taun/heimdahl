@@ -364,9 +364,11 @@ Each phase stops for review.
 1. **A guard that doesn't need the firmware.** Today the guard switch is a firmware input. Wiring
    it into a relay that cuts motor power too would stop a press even if the firmware ignored it.
    It's a relay and a little wiring. Worth it?
-2. **Where the Elixir code lives.** The host library could sit in this repo. The BeamBots driver
+       Response: yes
+3. **Where the Elixir code lives.** The host library could sit in this repo. The BeamBots driver
    is better as its own package, `bb_heimdahl`, so it can be offered to BeamBots by itself.
-3. **The rest of the protocol's detail**, such as the full key list for `config` and the field
+       Response: yes
+5. **The rest of the protocol's detail**, such as the full key list for `config` and the field
    order in `status`, is written in phase 2 as the code settles. What's above is the shape.
 
 [RP2040]: https://www.raspberrypi.com/products/rp2040/
