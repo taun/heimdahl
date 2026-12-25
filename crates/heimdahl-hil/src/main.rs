@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! The fixture: a second Pico wired to the one running heimdahl. It opens and closes the switches,
-//! times the steps against them, and counts every step. `docs/hil.md` has the wiring.
+//! The fixture: a second RP2040 board wired to the one running heimdahl. It opens and closes the
+//! switches, times the steps against them, and counts every step. `docs/hil.md` has the wiring.
 
 #![no_std]
 #![no_main]

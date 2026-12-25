@@ -14,9 +14,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+heapless.workspace = true
 pio.workspace = true
 
 [dev-dependencies]
+heimdahl-sim.workspace = true
 proptest = "1.12"
 
 [lints]

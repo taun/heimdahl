@@ -4,7 +4,7 @@
 
 [package]
 name = "heimdahl-hil-suite"
-description = "The hardware tests, run from the host against both Picos"
+description = "The hardware tests, run from the host against both boards"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

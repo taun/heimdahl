@@ -4,7 +4,7 @@
 
 [package]
 name = "heimdahl-hil"
-description = "Firmware for the second Pico, which trips the switches and times the steps"
+description = "Firmware for the second board, which trips the switches and times the steps"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

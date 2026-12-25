@@ -845,6 +845,8 @@ dependencies = [
 name = "heimdahl-core"
 version = "0.1.0"
 dependencies = [
+ "heapless",
+ "heimdahl-sim",
  "pio",
  "proptest",
 ]
@@ -869,6 +871,15 @@ name = "heimdahl-hil-suite"
 version = "0.1.0"
 dependencies = [
  "heimdahl-core",
+ "serialport",
+]
+
+[[package]]
+name = "heimdahl-sim"
+version = "0.1.0"
+dependencies = [
+ "heimdahl-core",
+ "rustix",
  "serialport",
 ]
 

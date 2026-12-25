@@ -6,7 +6,7 @@
 resolver = "3"
 members = ["crates/*"]
 # The crates that run on the host. The firmware needs --target thumbv6m-none-eabi.
-default-members = ["crates/heimdahl-core", "crates/heimdahl-hil-suite"]
+default-members = ["crates/heimdahl-core", "crates/heimdahl-hil-suite", "crates/heimdahl-sim"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,9 +20,11 @@ publish = false
 [workspace.dependencies]
 heimdahl = { path = "crates/heimdahl" }
 heimdahl-core = { path = "crates/heimdahl-core" }
+heimdahl-sim = { path = "crates/heimdahl-sim" }
 # embassy-rp 0.10 uses pio 0.3 and embassy-usb-driver 0.2, so newer ones of these don't fit.
 embassy-rp = "0.10"
 embassy-usb = "0.6"
+heapless = "0.9"
 pio = "0.3"
 
 [workspace.lints.rust]

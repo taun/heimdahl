@@ -74,13 +74,20 @@ each input's tripped level.
 5. **Unhomed, an axis only creeps.** It accepts `home`, or a move no faster than its start speed
    and no longer than its `unhomed_max`. That's enough to back off a switch, and too little to
    reach the far end of the axis, which has no switch.
-6. **Stop** ramps down. **Halt** stops at once.
+6. **Stop** ramps down, always at the axis's configured acceleration, even in a move asked to be
+   gentler. So does every other ramp to a stop. **Halt** stops at once, and the axis then stands
+   still for 20 ms before its move ends and it can take another. The start speed is only safe from
+   rest.
 7. **Homing** backs off first if the switch is already pressed. Then it seeks the axis's home
    limit fast, backs off, seeks again no faster than the start speed, backs off and sets the
-   position to a configured offset. The home limit doesn't fault during the two seeks; every
-   other guard does. It fails if the switch isn't found within the axis's travel.
-8. **The first homing after a reset**, or after microsteps or direction change, seeks slowly all
-   the way. A swapped motor or a wrong direction then runs slowly into the far end, not fast.
+   position to a configured offset. The home limit doesn't fault during the two seeks; every other
+   guard does. It fails, with a `home_failed` fault, if the switch isn't found within
+   `home_travel`, or is still pressed after backing off by `home_backoff`. It also fails if the
+   switch isn't still pressed 20 ms after a seek stops on it: that was a glitch, and not where the
+   switch is. An axis needs exactly one limit in its `home_dir`.
+8. **The first homing after a reset**, or after microsteps, direction, `home_dir` or any input's
+   job change, seeks slowly all the way. A swapped motor or a wrong direction then runs slowly
+   into the far end, not fast.
 9. **A probe move** goes toward a target no faster than the start speed, and no further than the
    axis's `probe_max` past where it started. It ends `tripped` where the probe input tripped, or
    `reached` at the target. Neither is a fault. `probe_max` is what limits the force when the
@@ -117,10 +124,12 @@ Every switch input has an axis and the direction of travel it guards.
    has to be more than the axis's stop distance from top speed, measured on the machine. A
    machine can also wire its guard into a relay that cuts motor power, as the manipulator does
    (see [Where it starts](#where-it-starts)), so a press stops even if the firmware doesn't.
-6. **A halt at speed can lose steps**, so it unhomes the axis. A probe move can't, because it
+6. **A halt at speed can lose steps**, so a halt from above the start speed unhomes the axis, and
+   so does every fault that halts it. A probe move can't, because it
    never goes faster than the speed the motor starts and stops at without a ramp.
-7. **Which faults let go of the motors.** An estop or a driver fault disables the driver. A limit,
-   probe or `host_lost` fault keeps holding current, so a vertical axis doesn't drop, unless the
+7. **Which faults let go of the motors.** A driver fault disables its axis's driver. An estop or
+   lost motor power disables every driver, so an axis doesn't jump when the power comes back. Any
+   other fault keeps holding current, so a vertical axis doesn't drop, unless the
    machine wires that input to cut its power too. With the power gone, only the axis's own
    mechanics hold it.
 8. **An input that cuts the power is checked.** An input set with `cuts_power=1` is wired to also
@@ -135,10 +144,10 @@ Every switch input has an axis and the direction of travel it guards.
 
 1. **Host watchdog.** While anything moves or homes, a gap between commands longer than the
    configured time, 1,000 ms by default, ramps every axis to a stop, holds, and latches a
-   `host_lost` fault. The host sends `ping` when it has nothing else to say. It can't be turned
-   off, but it's only armed during motion, so a person at a terminal doesn't trip it. The USB
-   port's DTR (Data Terminal Ready) signal dropping, which is the host closing the port, counts
-   as `host_lost` at once.
+   `host_lost` fault on all of them. A ramp loses no steps, so they stay homed. The host sends
+   `ping` when it has nothing else to say. It can't be turned off, but it's only armed during
+   motion, so a person at a terminal doesn't trip it. The USB port's DTR (Data Terminal Ready)
+   signal dropping, which is the host closing the port, counts as `host_lost` at once.
 2. **Safe start.** After any reset the drivers are disabled, nothing is homed and nothing moves
    until the host configures and enables an axis. On the SKR Pico each enable pin has a pull-up,
    so the drivers are off while the RP2040 is in reset or its bootloader too. (To check: the
@@ -149,25 +158,30 @@ Every switch input has an axis and the direction of travel it guards.
    board last reset, so the host knows.
 4. **The drivers' settings are checked.** A TMC2209 doesn't acknowledge a write, so heimdahl reads
    its write counter, the `IFCNT` (interface transmission counter) register, after each one, and
-   `enable` is refused until the settings read back. A lost microstep setting would otherwise
-   leave the axis on the wrong step scale.
+   `enable` and every move are refused until the settings read back. An enabled axis whose driver
+   won't take new settings in 3 tries gets a driver fault. Before new settings go to a working
+   driver its `GSTAT` is read, because setting it up clears the record of a reset. A write counter
+   that has gone back counts as one too. With every axis disabled, a driver's trouble isn't a
+   fault, and only keeps `enable` refused. A lost microstep setting would otherwise leave the axis
+   on the wrong step scale.
 5. **Driver faults.** Each TMC2209's `GSTAT` (global status) and `DRV_STATUS` (driver status)
    registers are read over its UART (universal asynchronous receiver-transmitter) every 100 ms.
    Over temperature or a short disables that axis and latches a fault. Open load and the
    temperature pre-warning only show in `status`, because open load reports falsely at
    standstill and at high speed.
 6. **Motor power lost.** A driver that has reset, by `GSTAT`, or misses 3 replies in a row is
-   treated as lost power: every axis is unhomed and a fault latches. (To check: whether a TMC2209
-   answers on UART with no motor supply.) `disable` unhomes its axis too, since an unpowered axis
-   can be moved by hand or sag. The SKR Pico itself runs off the motor supply unless its USB
-   power jumper is fitted, and BTT's [instruction manual][skr-manual] says to take that out when
-   24 V is connected. So on it, cutting the 24 V resets the board, the host sees the port go, and
-   safe start covers the rest.
+   treated as lost power: every axis is unhomed, every driver is disabled and a `power_lost` fault
+   latches on all of them, and every driver is set up again. So is one that reports an
+   undervoltage on its charge pump. (To check: whether a TMC2209 answers on UART with no motor
+   supply.) `disable` unhomes its axis too, since an unpowered axis can be moved by hand or sag.
+   The SKR Pico itself runs off the motor supply unless its USB power jumper is fitted, and BTT's
+   [instruction manual][skr-manual] says to take that out when 24 V is connected. So on it,
+   cutting the 24 V resets the board, the host sees the port go, and safe start covers the rest.
 7. **The step feed stalling.** Each step generator waits on its FIFO (first-in, first-out queue),
    so if the CPU (central processing unit) stops feeding it the axis stops; it never repeats its
    last rate. The steps queued at any time are capped at 5 ms of travel, or one step past
    the one being made if that's longer, since a slow step can take more than 5 ms by itself. A
-   feed that runs dry during a move is a halt at speed, and unhomes the axis.
+   feed that runs dry during a move is a halt at speed, and latches a `feed_dry` fault.
 
 ### Not in it
 
@@ -184,8 +198,10 @@ framing. USB already checks every packet, so there's no checksum. A UART or RS-4
 Standard 485, a differential serial bus) link would add one.
 
 The host numbers each command, 1 to 65535, and the reply carries the number back. Replies come in
-order, and a command's reply always goes out before any event it causes. A line that's too long
-or can't be parsed gets `0 err bad_line`. Events start with `!` and can come at any time.
+order, and a command's reply always goes out before any event it causes. A line that's too long,
+isn't ASCII or has no number and command gets `0 err bad_line`. Events start with `!` and can come
+at any time. Replies and events are at most 640 bytes. A host that doesn't read gets no more
+replies until it does, and holds nothing else up.
 
 Every `home`, `move` and `probe` that's accepted ends in exactly one `end` event, with its
 command's number, the result and the position: `done`, `reached`, `tripped`, `stopped`, `halted`
@@ -208,32 +224,113 @@ squared, and current milliamps RMS (root mean square).
 | Command | Does |
 |---|---|
 | `hello` | protocol version, firmware version, board, axes, inputs and the last reset's cause |
-| `config <axis> <key>=<value> ...` | sets an axis: current, microsteps, direction, start and top speed, acceleration, soft limits, `unhomed_max`, `probe_max`, homing. Microsteps and direction only while it's disabled |
-| `input <name> role=<limit\|probe\|estop> axis=<n> dir=<+\|-> [cuts_power=1]` | gives one of the board's inputs a job, while every axis is disabled. `cuts_power` marks one also wired to drop the board's supply |
-| `watchdog ms=<n>` | the host watchdog's time, 50 to 10,000 |
+| `config <axis> <key>=<value> ...` | sets any of an axis's keys, below. All of them take, or none do |
+| `input <name> role=<limit\|probe> axis=<n> dir=<+\|->`, `input <name> role=<estop\|none>` | gives one of the board's inputs a job, or takes it away, while every axis is disabled. With a job, `cuts_power=1` marks one also wired to drop the board's supply |
+| `watchdog ms=<n>` | the host watchdog's time, 50 to 10,000, while every axis is disabled |
 | `report hz=<n>` | a `! status` event this often while anything moves, up to 50 |
 | `enable <axis>`, `disable <axis>` | the driver's enable pin. `disable` unhomes |
 | `home <axis>` | homing, as above |
-| `move <axis> to=<steps>`, `move <axis> by=<steps>` | a move, with `sps=` and `accel=` to go slower than the configured ones |
+| `move <axis> to=<steps>`, `move <axis> by=<steps>` | a move, with `sps=` and `accel=` to go gentler than the configured ones |
 | `probe <axis> to=<steps> sps=<n>` | a probe move |
 | `stop <axis\|all>`, `halt <axis\|all>` | ramp down, or stop at once |
 | `clear <axis\|all>` | drops latched faults whose cause has gone |
 | `status [axis]` | state, position, homed, faults, warnings and every input |
 | `ping` | nothing, for the watchdog |
-| `bootloader` | with nothing moving, disables every driver and reboots into the USB bootloader to be flashed |
+| `bootloader` | with nothing moving, disables every driver and reboots into the USB bootloader to be flashed. After it, all but `hello` and `status` is refused with `busy` |
 
 Each axis is in one state, and that decides what it takes:
 
 | State | Takes, besides `hello`, `status`, `ping`, `report`, `stop` and `halt` |
 |---|---|
-| `disabled` | `config`, `input`, `watchdog`, `enable`, `clear`, `bootloader` |
-| `idle` | `config` but microsteps and direction, `disable`, `home`, `move`, `probe`, `clear`, `bootloader` |
+| `disabled` | `config`, `input`, `watchdog`, `enable`, `disable`, `clear`, `bootloader` |
+| `idle` | `config` but `microsteps` and `reverse`, `enable`, `disable`, `home`, `move`, `probe`, `clear`, `bootloader` |
 | `homing`, `moving`, `probing`, `stopping` | nothing else: `busy` |
-| `fault` | a creeping move away from the tripped input, `disable`, `clear` |
+| `fault` | a creeping move away from the tripped input, `enable`, `disable`, `clear` |
 
-Events are `end`, `fault` and `status`. Errors are short atoms: `busy`, `not_homed`,
-`soft_limit`, `probe_max`, `faulted`, `tripped`, `disabled`, `too_fast`, `bad_arg`, `bad_line`,
-`unknown`. Elixir can turn them straight into atoms from a fixed list.
+An axis is still `stopping` while it rests after a halt, until its `end` goes out. An axis that's
+disabled can have a fault latched too. It can be enabled with a `limit`, `probe` or `host_lost`
+fault, to back it off a switch, and not with any other.
+
+### Configuration
+
+An axis has nothing set after a reset. A key that isn't set is 0, and `home_dir` is neither way.
+
+| Key | What | Values |
+|---|---|---|
+| `current` | the motor's current, moving or holding | up to what the board's sense resistors allow |
+| `microsteps` | steps to a full step. Only while it's disabled | 1 to 256, a power of 2 |
+| `reverse` | turns the motor the other way. Only while it's disabled | 0 or 1 |
+| `start` | the speed it starts and stops at with no ramp | 4 to 50,000, up to `top` |
+| `top` | the fastest it goes | 4 to 50,000 |
+| `accel` | the most it accelerates, and what it always stops with | 1 to 1,000,000 |
+| `min`, `max` | the soft limits | `min` up to `max` |
+| `unhomed_max` | the longest move while it only creeps | |
+| `probe_max` | the longest probe move | |
+| `home_dir` | which way its home limit is | `+` or `-` |
+| `home_sps` | how fast homing seeks, but for the first time | 4 to 50,000, up to `top` |
+| `home_travel` | how far it seeks before homing fails | 1 or more |
+| `home_backoff` | how far it backs off the switch. The second seek goes up to twice as far | 1 or more |
+| `home_pos` | the position once it's homed | |
+
+`enable` needs `current`, `microsteps`, `start`, `top` and `accel`, and `home` needs `home_dir`,
+`home_sps`, `home_travel` and `home_backoff` as well. Without them they're refused with
+`not_configured`, and so is a `probe` in a direction with no probe input. New settings for an
+enabled axis's driver take a few tens of milliseconds to read back, and until then a move is
+refused with `driver`.
+
+The drivers run in SpreadCycle, the TMC2209's constant-current mode. Its quiet mode,
+StealthChop, tunes itself while the motor moves, and has less torque until it has.
+
+### What comes back
+
+`hello` and `status` answer on one line, with the fields always in this order. A list has commas
+between its items, and a set has `+` between its names, or is `-` if it's empty.
+
+```
+> 1 hello
+< 1 ok protocol=1 firmware=0.1.0 board=skr_pico axes=4 inputs=x_stop,y_stop,z_stop,e0_stop,probe,th0 reset=power_on
+> 2 status
+< 2 ok state=idle,moving,fault,disabled pos=0,5120,-20,0 homed=1,1,0,0 faults=-,-,limit,- warnings=-,-,-,- open=z_stop
+```
+
+`status` lists one item for each axis, or just the one asked for, and `open` is the set of the
+board's inputs that are open now. Warnings are `hot` and `open_load`. `reset` is `power_on`,
+`reset_pin`, `watchdog` or `panic`. While an axis moves its position runs ahead by no more than
+the word being stepped, which is half a millisecond or one step.
+
+| Event | When |
+|---|---|
+| `! end <n> axis=<n> result=<result> pos=<steps>` | a `home`, `move` or `probe` has ended |
+| `! fault axis=<n> faults=<set> inputs=<set>` | a fault has latched. It has every fault on that axis, and the inputs that tripped |
+| `! status ...` | at the rate `report` set. The fields are the same as the reply's |
+| `! cut input=<name>` | an input with `cuts_power=1` has opened. It goes out before any other event |
+
+A fault goes out before the `end` of any move it stopped.
+
+| Fault | Why | `clear` drops it once |
+|---|---|---|
+| `limit`, `probe`, `estop` | that input opened | it's been closed for 50 ms |
+| `host_lost` | the host went quiet or closed the port | at once |
+| `driver` | its driver is too hot or shorted, or won't take its settings | the driver is well and its settings read back |
+| `power_lost` | a driver lost its power | the same, or at once on an axis that was never configured |
+| `feed_dry` | the step feed stalled | at once |
+| `home_failed` | homing didn't find its switch, couldn't leave it, or was fooled by a glitch | at once |
+| `cut_failed` | an input that should cut the power didn't | never. It takes a reset |
+
+`clear` drops what it can, one input at a time, and answers `tripped` or `faulted` if anything's
+left.
+
+Errors are short atoms, so Elixir can turn them straight into atoms from a fixed list:
+
+| Error | Why |
+|---|---|
+| `bad_line`, `unknown` | the line, or its command, can't be read |
+| `bad_arg` | an argument is missing, repeated, unknown or out of range |
+| `busy` | something has to stop, or be disabled, first |
+| `disabled`, `faulted`, `not_homed`, `not_configured` | the axis isn't ready for it |
+| `driver` | the driver's settings haven't read back |
+| `tripped` | an input it would move toward is open, or a fault's input isn't released |
+| `soft_limit`, `probe_max`, `too_fast` | the move goes past what's configured |
 
 ## How it's built
 
@@ -246,9 +343,9 @@ The code is split into crates, Rust's packages:
 |---|---|---|
 | `heimdahl-core` | the axis state machine, ramp planner, guard rules, TMC2209 datagrams and protocol. No hardware, `no_std` (without Rust's standard library, so it builds for the microcontroller) | the RP2040 and the host |
 | `heimdahl` | the firmware: PIO step generation, the stop interrupt, the driver UART, USB, the watchdogs | the RP2040 |
-| `heimdahl-sim` | `heimdahl-core` behind a pseudo-terminal, with simulated switches | the host |
-| `heimdahl-hil` | firmware for a second [Raspberry Pi Pico][pico] that trips the inputs and times the steps | an RP2040 |
-| `heimdahl-hil-suite` | the hardware tests, run against both Picos over USB | the host |
+| `heimdahl-sim` | `heimdahl-core` behind a pseudo-terminal, with simulated motors, switches and drivers. `cargo run -p heimdahl-sim` prints the terminal's path, and takes what a person would do to the machine on standard input. `bootloader` ends it | the host |
+| `heimdahl-hil` | firmware for a second RP2040 board that trips the inputs and times the steps | an RP2040 |
+| `heimdahl-hil-suite` | the hardware tests, run against both boards over USB | the host |
 
 - **The core is where the decisions are.** Everything that decides what an axis does is in
   `heimdahl-core`, so it's tested on the host at full speed. The firmware crate only moves bytes
@@ -307,12 +404,13 @@ stranger's code.
 
    The protocol parser is fuzzed.
 2. **The host library and the BeamBots driver test against `heimdahl-sim`,** the real core with
-   simulated switches, not a fake written separately that drifts from it.
-3. **HIL (hardware in the loop).** A bare Pico running heimdahl, wired to a second Pico running
-   `heimdahl-hil`. It reads the step, direction and enable pins and drives the switch inputs, and
-   a test host runs `heimdahl-hil-suite` against both over USB. A bare Pico has no TMC2209s, and
-   `enable` is refused until a driver's settings read back, so the fixture also answers on the
-   driver UART as four of them. It measures:
+   simulated switches, not a fake written separately that drifts from it. Its simulated board also
+   records every step, which the core's property tests check the rules against.
+3. **HIL (hardware in the loop).** A bare Pico running heimdahl, wired to a second RP2040 board
+   running `heimdahl-hil`. It reads the step, direction and enable pins and drives the switch
+   inputs, and a test host runs `heimdahl-hil-suite` against both over USB. A bare Pico has no
+   TMC2209s, and `enable` is refused until a driver's settings read back, so the fixture also
+   answers on the driver UART as four of them. It measures:
    - steps after a trip, and the time from the input changing to the last step
    - step counts against the positions heimdahl reports
    - ramp timing against the planned ramp
@@ -403,9 +501,10 @@ documents.
 Each phase stops for review.
 
 1. **This spec.** It also rewrites the control parts of the manipulator's design doc to use it.
-2. **The core, the simulator and the HIL fixture**, on two bare Picos, with CI. Done when the HIL
-   suite passes on a test host and has measured the stop. Needs two Raspberry Pi Picos, RP2040 to
-   match the SKR Pico, and the Rust toolchain on that host. A debug probe helps but isn't needed.
+2. **The core, the simulator and the HIL fixture**, on two bare RP2040 boards, with CI. Done when
+   the HIL suite passes on a test host and has measured the stop. Needs a [Raspberry Pi
+   Pico][pico] and a second RP2040 board, to match the SKR Pico, and the Rust toolchain on that
+   host. A debug probe helps but isn't needed.
 3. **The SKR Pico with motors**, the Elixir host library and the BeamBots driver. Done when the
    manipulator presses one button, confirmed by the device's own firmware.
 4. **A board of heimdahl's own**, if phase 3 shows where the SKR Pico falls short.
@@ -419,7 +518,7 @@ The spec's open questions, answered 2026-12-25:
 2. **Where the Elixir code lives:** the host library in this repo. The BeamBots driver is its own
    package, `bb_heimdahl`, so it can be offered to BeamBots by itself.
 3. **The rest of the protocol's detail**, such as the full key list for `config` and the field
-   order in `status`, is written in phase 2 as the code settles. What's above is the shape.
+   order in `status`, was left to phase 2. It's under [Protocol](#protocol).
 
 [RP2040]: https://www.raspberrypi.com/products/rp2040/
 [rp2040-datasheet]: https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf

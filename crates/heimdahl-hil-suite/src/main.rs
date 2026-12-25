@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! The hardware tests, run from the host against both Picos. `docs/hil.md` says how.
+//! The hardware tests, run from the host against both boards. `docs/hil.md` says how.
 
 mod port;
 mod stop;

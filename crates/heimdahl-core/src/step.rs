@@ -67,13 +67,21 @@ impl StepWord {
     /// The next word of a move at `sps` with `left` steps to go. `None` if there are none, or the
     /// rate is out of range.
     pub fn at_rate(sps: u32, left: u32) -> Option<Self> {
-        if left == 0 || !(MIN_SPS..=MAX_SPS).contains(&sps) {
+        Self::new(sps, Self::steps_at(sps).min(left))
+    }
+
+    /// `count` steps at `sps`. `None` if either is out of range.
+    pub fn new(sps: u32, count: u32) -> Option<Self> {
+        if !(1..=256).contains(&count) || !(MIN_SPS..=MAX_SPS).contains(&sps) {
             return None;
         }
-        let period = CLOCK_HZ / sps;
-        let count = (WORD_CYCLES / period).clamp(1, 256).min(left);
-        let delay = (period - STEP_OVERHEAD) / 2;
+        let delay = (CLOCK_HZ / sps - STEP_OVERHEAD) / 2;
         Some(Self(delay << 8 | (count - 1)))
+    }
+
+    /// The steps that fit in one word at `sps`: 0.5 ms of them, or one if it's slower.
+    pub fn steps_at(sps: u32) -> u32 {
+        (WORD_CYCLES / (CLOCK_HZ / sps.clamp(1, CLOCK_HZ))).clamp(1, 256)
     }
 
     /// The word as the program takes it.
@@ -88,7 +96,12 @@ impl StepWord {
 
     /// How long its steps take, in clock cycles.
     pub fn cycles(self) -> u32 {
-        self.count() * (2 * (self.0 >> 8) + STEP_OVERHEAD)
+        self.count() * self.period()
+    }
+
+    /// How long one of its steps takes, in clock cycles.
+    pub fn period(self) -> u32 {
+        2 * (self.0 >> 8) + STEP_OVERHEAD
     }
 }
 
@@ -141,7 +154,18 @@ impl StepQueue {
             2..=4 | 9 => at.x + 1,
             _ => at.x,
         };
-        current + self.newest(at.level).map(StepWord::count).sum::<u32>()
+        current + self.waiting(at.level)
+    }
+
+    /// The steps in the FIFO's words, with `level` of them in it.
+    pub fn waiting(&self, level: usize) -> u32 {
+        self.newest(level).map(StepWord::count).sum()
+    }
+
+    /// Whether the word being stepped, or one of the `level` behind it, is quicker than `word`.
+    pub fn outruns(&self, level: usize, word: StepWord) -> bool {
+        self.newest(level + 1)
+            .any(|queued| queued != StepWord(0) && queued.period() < word.period())
     }
 
     /// The last `n` words, newest first.

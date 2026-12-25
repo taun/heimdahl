@@ -37,7 +37,7 @@ embassy-rp = { workspace = true, features = [
 ] }
 embassy-time = "0.5"
 embassy-usb.workspace = true
-heapless = "0.9"
+heapless.workspace = true
 heimdahl-core.workspace = true
 # static_cell needs a compare and swap, which the Cortex-M0+ lacks.
 portable-atomic = { version = "1", features = ["critical-section"] }
