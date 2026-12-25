@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # heimdahl spec
 
-Draft, 2026-12-24. Nothing is built yet.
+Approved 2026-12-25. Nothing is built yet.
 
 heimdahl is firmware for Raspberry Pi's [RP2040] microcontroller, driving stepper motors through
 Analog Devices' [TMC2209] stepper drivers. Each axis guards itself: a switch stops it in the
@@ -112,12 +112,22 @@ Every switch input has an axis and the direction of travel it guards.
 5. **An unexpected probe trip is a guard.** A finger that touches during an ordinary move stops at
    the probe switch's force, before it gets to the separate guard switch. The guard switch is then
    a backstop, wired as a second limit. The gap between the probe tripping and the guard tripping
-   has to be more than the axis's stop distance from top speed, measured on the machine.
+   has to be more than the axis's stop distance from top speed, measured on the machine. A
+   machine can also wire its guard into a relay that cuts motor power, as the manipulator does
+   (see [Where it starts](#where-it-starts)), so a press stops even if the firmware doesn't.
 6. **A halt at speed can lose steps**, so it unhomes the axis. A probe move can't, because it
    never goes faster than the speed the motor starts and stops at without a ramp.
 7. **Which faults let go of the motors.** An estop or a driver fault disables the driver. A limit,
-   probe or `host_lost` fault keeps holding current, so a vertical axis doesn't drop. With the
-   power gone, only the axis's own mechanics hold it.
+   probe or `host_lost` fault keeps holding current, so a vertical axis doesn't drop, unless the
+   machine wires that input to cut its power too. With the power gone, only the axis's own
+   mechanics hold it.
+8. **An input that cuts the power is checked.** An input set with `cuts_power=1` is wired to also
+   drop the board's supply, like the manipulator's guard. Its trip goes out on USB at once, before
+   anything else, because the board is about to lose power and come back reporting only a power
+   on reset. If the board is still running 200 ms after that input opens, or the input reads open
+   when the host sets it up, the power cut has failed, by a welded relay or a board on USB power.
+   That latches a `cut_failed` fault on every axis, and `enable` is refused until a person has
+   checked it and the board has been reset.
 
 ### When the host or the board goes wrong
 
@@ -196,7 +206,7 @@ squared, and current milliamps RMS (root mean square).
 |---|---|
 | `hello` | protocol version, firmware version, board, axes, inputs and the last reset's cause |
 | `config <axis> <key>=<value> ...` | sets an axis: current, microsteps, direction, start and top speed, acceleration, soft limits, `unhomed_max`, `probe_max`, homing. Microsteps and direction only while it's disabled |
-| `input <name> role=<limit\|probe\|estop> axis=<n> dir=<+\|->` | gives one of the board's inputs a job, while every axis is disabled |
+| `input <name> role=<limit\|probe\|estop> axis=<n> dir=<+\|-> [cuts_power=1]` | gives one of the board's inputs a job, while every axis is disabled. `cuts_power` marks one also wired to drop the board's supply |
 | `watchdog ms=<n>` | the host watchdog's time, 50 to 10,000 |
 | `report hz=<n>` | a `! status` event this often while anything moves, up to 50 |
 | `enable <axis>`, `disable <axis>` | the driver's enable pin. `disable` unhomes |
@@ -304,7 +314,11 @@ change, not once on a bench.
 5. **Commissioning a machine.** Press each switch by hand and check `status` shows the right
    input on the right axis. Press a fixed block until the guard trips. Both before the first
    powered move.
-6. **CI (continuous integration)** on [GitHub Actions]: tests, [clippy] (Rust's linter),
+6. **Proving an input that cuts the power**, at commissioning and then routinely, since one stuck
+   switch would defeat both the firmware and the relay. With the power on and nothing moving, a
+   person presses the switch by hand. heimdahl must report the trip, then the board must drop off
+   USB, and come back when it's released.
+7. **CI (continuous integration)** on [GitHub Actions]: tests, [clippy] (Rust's linter),
    [rustfmt] (its formatter), and a firmware build for every board.
 
 ## Where it starts
@@ -330,13 +344,37 @@ E-stop. From BTT's schematic:
 |---|---|---|---|
 | X, Y, Z stops | gpio4, gpio3, gpio25 | 10 kΩ pull-up, 0.1 µF, a buffer. About 1 ms when a switch opens | the three homing limits |
 | E0 stop | gpio16 | the same | the finger's probe |
-| probe | gpio22 | none, with its jumper on the bare pin | the guard |
+| BTT's "probe" header | gpio22 | none, with its jumper on the bare pin | the guard, through the relay's coil line. The header's name isn't heimdahl's `probe` role |
 | TH0 (thermistor input 0) | gpio27 | 4.7 kΩ pull-up, 2 × 2.37 kΩ in series, 0.1 µF, a clamp diode. About 1 ms | the E-stop |
 
-- **The probe gets a filtered input** because a press depends on it, and the guard is a backstop.
-- **The guard's pin needs a 4.7 kΩ pull-up to 3.3 V and 1 kΩ in series** at the board. The pin
-  has no protection, isn't 5 V tolerant, and the RP2040's own pull-up is too weak for a long
-  lead on a moving axis. Noise there would only stop the axis, but that unhomes it.
+- **The finger's probe gets a filtered input** because a press depends on it, and the guard is a
+  backstop.
+- **The guard also cuts the motor power, through a relay.** The relay's contact is in the 24 V
+  line after the E-stop button. Its coil is fed from the same point, ahead of its own contact,
+  through a 250 mA fuse and then the guard switch, so the switch is on the coil's high side. The
+  guard opening drops the relay, which cuts the supply to the board and its drivers whatever the
+  firmware does. A short from the guard's cable to the frame drops it too. The coil has a
+  flyback diode across it, a plain one, which keeps the line's kick to under a volt.
+- **The supply stays at 24 V.** The relay's coil is rated to 26.4 V, and the divider below is
+  sized for 21.6 to 28.8 V, the supply's whole adjustment range, but the relay isn't.
+- **The guard's pin reads the coil line through a divider:** 43 kΩ and 5.6 kΩ, both 1%, both at
+  the board's connector, so the lead carries the coil line itself. That's 2.8 V with the guard
+  closed at 24 V, between 2.2 and 3.4 V across the supply's range, and 0 V when it opens, since
+  the coil then pulls the line down. A broken lead or a relay out of its socket reads as tripped.
+  A BAT54S-type clamp to 3.3 V and ground at the pin, and 1 nF across the lower resistor, keep
+  faults and noise off a pin that has no protection and isn't 5 V tolerant. The pin's own pulls
+  are off.
+- **So a guard trip halts in microseconds, then resets the board.** heimdahl sees the switch open
+  and halts at once. The relay releases within about 20 ms, and the board's capacitors take
+  another 10 to 55 ms to drain, so the motors let go 30 to 75 ms after the trip, just as they do
+  for the E-stop. If the firmware has failed, the axis keeps stepping through that window, so the
+  guard sits far enough from the end of the slide's travel to take that overrun. Safe start
+  covers the rest. While the guard stays open the board stays off, so a finger jammed against
+  something is backed off by hand.
+- **A stuck guard defeats both.** The relay and the firmware read the same switch, so a welded or
+  jammed switch, or a cable shorted closed, leaves nothing to notice it. The proof under
+  [Testing](#testing) catches it. The guard's cable is strain relieved and protected where the
+  slide moves.
 - **The E-stop can be slow**, because the button's other contact already cuts the 24 V.
 - **The DIAG (diagnostic output) jumpers stay out.** Each ties a driver's DIAG pin onto that
   axis's endstop line. The [instruction manual][skr-manual] shows where they are.
@@ -359,16 +397,15 @@ Each phase stops for review.
    manipulator presses one button, confirmed by the device's own firmware.
 4. **A board of heimdahl's own**, if phase 3 shows where the SKR Pico falls short.
 
-## Open questions
+## Decided in review
 
-1. **A guard that doesn't need the firmware.** Today the guard switch is a firmware input. Wiring
-   it into a relay that cuts motor power too would stop a press even if the firmware ignored it.
-   It's a relay and a little wiring. Worth it?
-       Response: yes
-3. **Where the Elixir code lives.** The host library could sit in this repo. The BeamBots driver
-   is better as its own package, `bb_heimdahl`, so it can be offered to BeamBots by itself.
-       Response: yes
-5. **The rest of the protocol's detail**, such as the full key list for `config` and the field
+The spec's open questions, answered 2026-12-25:
+
+1. **A guard that doesn't need the firmware: yes.** The manipulator's guard switch also cuts motor
+   power through a relay, wired as in [Where it starts](#where-it-starts).
+2. **Where the Elixir code lives:** the host library in this repo. The BeamBots driver is its own
+   package, `bb_heimdahl`, so it can be offered to BeamBots by itself.
+3. **The rest of the protocol's detail**, such as the full key list for `config` and the field
    order in `status`, is written in phase 2 as the code settles. What's above is the shape.
 
 [RP2040]: https://www.raspberrypi.com/products/rp2040/
